@@ -46,8 +46,12 @@ const DIAL_TICK: Duration = Duration::from_secs(2);
 /// How long a question about the dial may take: the one in front of it, and
 /// then its own answer. A key waiting on it waits no longer.
 const ASK_WAIT: Duration = Duration::from_millis(400);
-/// After a question the keyboard did not answer, this long passes before the next.
+/// After a question the keyboard did not answer, this long passes before a
+/// key asks again.
 const ASK_REST: Duration = Duration::from_secs(2);
+/// And this long before the tick does: the window's picture of the dial can
+/// wait longer than a key can.
+const DIAL_RETRY: Duration = Duration::from_secs(10);
 
 /// The time-keeping half of asking the keyboard about its dial. Which
 /// questions are worth asking is `dial.rs`; this one only sees that they are
@@ -91,10 +95,15 @@ impl Asking {
         answer
     }
 
+    /// Whether a question the keyboard did not answer ended within `while_` of `now`.
+    fn failed_within(&self, while_: Duration, now: Instant) -> bool {
+        matches!(*self.last.lock().unwrap(), Some((at, false)) if now.saturating_duration_since(at) < while_)
+    }
+
     /// Whether a question the keyboard did not answer ended too recently to
     /// ask another, as of `now`.
     fn resting_at(&self, now: Instant) -> bool {
-        matches!(*self.last.lock().unwrap(), Some((at, false)) if now.saturating_duration_since(at) < ASK_REST)
+        self.failed_within(ASK_REST, now)
     }
 
     /// Whether the keyboard answered within `while_` of `now`.
@@ -772,16 +781,24 @@ impl BoardService {
             ticker.tick().await;
             // Cheap things first; the window is asked only when its picture may be stale.
             let unsure = self.dial.lock().unwrap().unsure();
-            let idle = unsure && !self.asking.busy() && self.quiet.lock().unwrap().at(Instant::now(), self.runner.holding());
-            if !idle {
-                continue;
-            }
-            let recent = self.asking.answered_within(DIAL_TICK, Instant::now());
-            let now = Now { idle, shown: self.window_shown(), recent };
-            if !self.dial.lock().unwrap().to_show(&now) {
+            let quiet = unsure && !self.asking.busy() && self.quiet.lock().unwrap().at(Instant::now(), self.runner.holding());
+            if !quiet {
                 continue;
             }
             let Some(device) = self.device() else { continue };
+            // Not connected yet: there is no one to ask.
+            if !device.is_connected() {
+                continue;
+            }
+            let now = Instant::now();
+            // After a question the keyboard did not answer, the picture waits longer than a key would.
+            if self.asking.failed_within(DIAL_RETRY, now) {
+                continue;
+            }
+            let now = Now { idle: true, shown: self.window_shown(), recent: self.asking.answered_within(DIAL_TICK, now) };
+            if !self.dial.lock().unwrap().to_show(&now) {
+                continue;
+            }
             let service = Arc::clone(&self);
             self.runtime.spawn(async move { service.ask_dial(device, "the dial may have moved unseen", false).await; });
         }
@@ -1106,6 +1123,9 @@ mod asking_tests {
         assert!(asked_at.elapsed() >= Duration::from_millis(40), "given up on before the wait was up");
         assert!(asking.resting_at(Instant::now()));
         assert!(!asking.resting_at(Instant::now() + ASK_REST));
+        // Told apart from an answer, for as long as anyone cares to look back.
+        assert!(asking.failed_within(Duration::from_secs(10), Instant::now()));
+        assert!(!asking.failed_within(Duration::from_secs(10), Instant::now() + Duration::from_secs(10)));
         // Nor counted as an answer.
         assert!(!asking.answered_within(Duration::from_secs(60), Instant::now()));
     }

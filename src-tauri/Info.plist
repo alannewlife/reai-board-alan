@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- A menu bar app, like the official ReAI Board Light: no icon in the Dock
+       and no place in ⌘Tab. Tauri's own default is a regular app, so lib.rs says
+       so again once it runs. The window opens at launch (lib.rs) and from the
+       menu bar icon (tray.rs). -->
+  <key>LSUIElement</key>
+  <true/>
+  <!-- Why the app asks for Bluetooth and Input Monitoring (Tauri merges this
+       into the generated Info.plist; dev builds embed it as is). -->
+  <key>NSBluetoothAlwaysUsageDescription</key>
+  <string>通过蓝牙连接 ReAI Board 键盘，接收按键和麦克风音频。</string>
+  <key>NSBluetoothPeripheralUsageDescription</key>
+  <string>通过蓝牙连接 ReAI Board 键盘。</string>
+  <key>NSInputMonitoringUsageDescription</key>
+  <string>读取 ReAI Board 键盘的按键，用来改键位和显示按键状态。</string>
+</dict>
+</plist>

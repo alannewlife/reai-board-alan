@@ -1,0 +1,21 @@
+# dependencies
+node_modules/
+
+# build output
+dist/
+src-tauri/target/
+src-tauri/gen/schemas/
+
+# project-local Rust toolchain (rustup + cargo home), ~1 GB
+.toolchain/
+
+# misc
+.DS_Store
+*.log
+
+# virtual mic driver staged by src-tauri/build.rs (build output)
+src-tauri/ReAIVibeBoard.driver/
+src-tauri/.ReAIVibeBoard.driver.staging/
+
+# local marker of a plugin (video2code), not part of the app
+.v2c/

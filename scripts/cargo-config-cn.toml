@@ -1,0 +1,21 @@
+# Cargo config for slow or unreliable access to crates.io (mainland China).
+#
+# Cargo reads this from CARGO_HOME, which for this project is .toolchain/cargo
+# (see scripts/env.sh), so the choice stays inside the project. To use it:
+#
+#   cp scripts/cargo-config-cn.toml .toolchain/cargo/config.toml
+#
+# To go back to crates.io, delete that file.
+#
+# Cargo still checks every downloaded crate against the checksum in the index.
+# The SJTU mirror serves the same index and files and redirects downloads to
+# its object storage, which cargo follows.
+
+[source.crates-io]
+replace-with = "sjtu"
+
+[source.sjtu]
+registry = "sparse+https://mirror.sjtu.edu.cn/crates.io-index/"
+
+[net]
+retry = 5

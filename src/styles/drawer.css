@@ -1,0 +1,261 @@
+.configuration {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  place-items: center;
+  padding: 14px;
+}
+
+.configuration-scrim {
+  position: absolute;
+  inset: 0;
+  background: var(--overlay);
+}
+
+.sheet-panel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: min(100%, 720px);
+  height: min(100%, 740px);
+  min-height: 0;
+  overflow: hidden;
+  border-radius: 14px;
+  background: var(--drawer-bg);
+  box-shadow: var(--shadow-float);
+  /* Lets the keyboard size its labels from the panel's width (see MacKeyboard). */
+  container-type: inline-size;
+}
+
+.sheet-panel.is-manager {
+  width: min(100%, 840px);
+  height: min(100%, 780px);
+}
+
+.configuration.is-native { padding: 0; }
+.configuration.is-native .sheet-panel {
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+/* Focused when it opens, so Esc works at once; nothing to outline for that. */
+.sheet-panel:focus {
+  outline: none;
+}
+
+.sheet-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  height: 58px;
+  padding: 0 18px 0 28px;
+  border-bottom: 1px solid var(--border);
+}
+
+.sheet-head h2 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font-size: 20px;
+  font-weight: 700;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.sheet-body-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+.sheet-body {
+  height: 100%;
+  overflow-y: auto;
+  padding: 16px 24px 18px;
+}
+
+/* More below the fold: fade the bottom edge, so a cut-off reads as scroll. */
+.sheet-body-wrap.more-below::after {
+  content: '';
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 36px;
+  background: linear-gradient(to bottom, transparent, var(--drawer-bg));
+  pointer-events: none;
+}
+
+.sheet-foot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 64px;
+  padding: 10px 20px;
+  border-top: 1px solid var(--border);
+}
+
+.sheet-foot .btn {
+  flex: none;
+  height: 36px;
+  padding: 0 24px;
+  font-size: 14px;
+}
+
+.sheet-link {
+  flex: none;
+  border: 0;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 14px;
+}
+
+.sheet-link:hover:not(:disabled) {
+  color: var(--text);
+}
+
+.will-send {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  overflow: hidden;
+}
+
+.will-send-label {
+  flex: none;
+  font-size: 13px;
+  color: var(--text-2);
+}
+
+.sheet-group + .sheet-group {
+  margin-top: 22px;
+}
+
+.sheet-group-label {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin: 0 0 10px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.sheet-sublabel {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 14px 0 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.sheet-label-note {
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.sheet-row-between {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.sheet-row-between .sheet-sublabel {
+  margin: 0;
+}
+
+/* A line that explains the box above it, then the next heading. */
+.sheet-hint + .sheet-row-between,
+.sheet-hint + .sheet-sublabel,
+.sheet-body > .sheet-hint + .sheet-group {
+  margin-top: 16px;
+}
+
+.sheet-row-between .btn {
+  height: 30px;
+  padding: 0 14px;
+  font-size: 13px;
+}
+
+.sheet-hint {
+  margin: 8px 0 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-2);
+}
+
+.sheet-notice {
+  margin: 0 0 18px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: 12.5px;
+}
+
+/* 快捷键 / 多媒体, 所有档位 / 仅 YOLO … */
+.sheet-segment {
+  flex: none;
+  display: inline-flex;
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.sheet-segment-btn {
+  min-width: 72px;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.sheet-segment-btn.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+/* The box that listens for keys: a shortcut typed on this Mac, a chord pressed on the board. */
+.sheet-record {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 56px;
+  padding: 10px 16px;
+  border: 0;
+  border-radius: 12px;
+  outline: none;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 14px;
+}
+
+.sheet-record:focus-visible,
+.sheet-record.recording {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.sheet-record-placeholder {
+  color: var(--text-3);
+}
+

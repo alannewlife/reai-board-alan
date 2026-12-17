@@ -1,0 +1,68 @@
+/** Talks to the real keyboard through the Tauri backend. */
+
+import { invoke, isTauri } from '@tauri-apps/api/core'
+import { listen, type UnlistenFn } from '@tauri-apps/api/event'
+import type { KeyBinding } from './protocol'
+import type { BridgeEvent, DeviceBridge } from './types'
+
+export function createTauriBridge(): DeviceBridge {
+  let unlisten: UnlistenFn | null = null
+  return {
+    async start(onEvent) {
+      if (unlisten) await unlisten()
+      unlisten = await listen<BridgeEvent>('board-event', (event) => onEvent(event.payload))
+      await invoke('board_start')
+    },
+    async stop() {
+      await invoke('board_stop')
+      unlisten?.()
+      unlisten = null
+    },
+    async readKeyConfig() {
+      return invoke<KeyBinding[]>('read_key_config')
+    },
+    async writeKeyBinding(index, binding) {
+      return invoke<KeyBinding[]>('write_key_binding', { index, binding })
+    },
+    async resetKeyConfig() {
+      return invoke<KeyBinding[]>('reset_key_config')
+    },
+    async installMic() {
+      await invoke('install_mic')
+    },
+    async uninstallMic() {
+      await invoke('uninstall_mic')
+    },
+    async retryAfterConflict() {
+      await invoke('retry_after_conflict')
+    },
+    async accessStatus() {
+      return invoke<boolean>('access_status')
+    },
+    async requestAccess() {
+      await invoke('access_request')
+    },
+    async openAccessSettings() {
+      await invoke('access_open_settings')
+    },
+    async openInputMonitoringSettings() {
+      await invoke('input_monitoring_open_settings')
+    },
+    async appPath() {
+      return invoke<string>('access_app_path')
+    },
+    async pressAction(action) {
+      await invoke('press_action', { action })
+    },
+    async simulateChord(held, trigger) {
+      await invoke('simulate_chord', { held, trigger })
+    },
+  }
+}
+
+/** The Tauri backend's `quit_app` command (tray menu "退出"). */
+export function quitApp(): Promise<void> {
+  return invoke('quit_app')
+}
+
+export { isTauri }

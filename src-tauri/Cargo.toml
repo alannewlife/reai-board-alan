@@ -1,0 +1,47 @@
+[package]
+name = "reai-board-alan"
+version = "0.1.0"
+description = "Companion app for the ReAI Vibe Board"
+edition = "2021"
+# The board SDK needs 1.87 for `usize::is_multiple_of`.
+rust-version = "1.87"
+
+[lib]
+name = "reai_board_alan_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-log = "2"
+tauri-plugin-single-instance = "2"
+# A key combination that brings the window back from anywhere: the app has no
+# Dock icon to click (the combination is in tray.rs).
+tauri-plugin-global-shortcut = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["sync", "time", "rt-multi-thread", "macros"] }
+log = "0.4"
+# Random bytes for the host-binding token (see token.rs).
+getrandom = "0.4"
+# The local checkout of `main`: it carries fixes for firmware 1.75 that are
+# not in the crates.io release.
+reai-board-sdk = { path = "../../reai-board-sdk", features = ["usb", "ble", "virtual-mic"] }
+# Pressing keys on this Mac for the keyboard (chords and `fn`), and telling the
+# window which desktop to show on (tray.rs). Tauri already pulls these in; they
+# are only named here so `executor` and `tray` can use them. NSButton also
+# brings the traffic-light buttons, so they can sit on the title's line.
+objc2 = "0.6.5"
+objc2-app-kit = { version = "0.3.2", features = ["NSWorkspace", "NSRunningApplication", "NSEvent", "NSGraphicsContext", "NSWindow", "NSButton", "objc2-core-graphics"] }
+objc2-core-foundation = { version = "0.3.2", features = ["CFDictionary", "CFNumber", "CFString"] }
+objc2-core-graphics = { version = "0.3.2", features = ["CGEvent", "CGEventSource", "CGEventTypes", "CGRemoteOperation"] }
+objc2-foundation = { version = "0.3.2", features = ["NSGeometry"] }
+
+# The switch of input source needs the real main thread, which a test harness
+# never gives up; this test brings its own `main`. Run it by hand:
+# `cargo test --test main_thread -- --ignored`.
+[[test]]
+name = "main_thread"
+harness = false

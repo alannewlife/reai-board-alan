@@ -1,0 +1,363 @@
+@import "tailwindcss";
+
+/*
+ * Color tokens. Gray surfaces with a red accent, after the board itself:
+ * black hardware, red keycaps, a red switch. Lights keep the colors lights
+ * have (green for on). Light is the default; `data-theme="dark"` on <html>
+ * switches.
+ */
+:root {
+  color-scheme: light;
+  --bg: #f3f3f2;
+  --surface: #ffffff;
+  --surface-2: #ebebea;
+  --surface-3: #dededd;
+  --border: #e1e1e0;
+  --border-strong: #c9c9c7;
+  --text: #1b1b1a;
+  --text-2: #5b5b5a;
+  --text-3: #868685;
+  --accent: #cf352b;
+  --accent-hover: #b92a21;
+  --accent-soft: #fae8e6;
+  --accent-soft-strong: #f2cbc7;
+  --accent-text: #b3261d;
+  --on-accent: #ffffff;
+  --ok: #2f9f74;
+  --ok-text: #1d7453;
+  --ok-soft: #d6efe2;
+  --ok-border: #8fcbaf;
+  --danger: #c2493f;
+  --danger-border: #e3a39d;
+  --danger-soft: #fbeeea;
+  --drawer-bg: #f1f1f0;
+  --overlay: rgba(20, 20, 20, 0.38);
+  /* Dialogs and toasts; the side sheet has its own, slightly grayer. */
+  --popup: #ffffff;
+  --key-bg: #ffffff;
+  --key-border: #d6d6d4;
+  --key-shadow: 0 1.5px 0 #c9c9c7;
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.06);
+  --shadow-float: 0 12px 40px rgba(0, 0, 0, 0.18);
+  /* The mat the board sits on. */
+  --band: #dcdcdb;
+  --band-edge: rgba(0, 0, 0, 0.07);
+  --board-shadow: 0 3px 0 var(--board-wall), 0 10px 24px rgba(0, 0, 0, 0.16);
+  /* A dial position named on a surface: its color, dark enough to read here. */
+  --mode-yolo-text: #b3261d;
+  --mode-chat-text: #1d5bc4;
+  --mode-plan-text: #146624;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #131313;
+  --surface: #1c1c1c;
+  --surface-2: #222222;
+  --surface-3: #2c2c2c;
+  --border: #2f2f2f;
+  --border-strong: #424242;
+  --text: #ededed;
+  --text-2: #a3a3a3;
+  --text-3: #767676;
+  --accent: #d23c32;
+  --accent-hover: #e0493e;
+  --accent-soft: #33201e;
+  --accent-soft-strong: #552825;
+  --accent-text: #ff9188;
+  --on-accent: #ffffff;
+  --ok: #4cc88e;
+  --ok-text: #7adbae;
+  --ok-soft: #153327;
+  --ok-border: #2a6a4d;
+  --danger: #ef7a70;
+  --danger-border: #7a3a36;
+  --danger-soft: #32201f;
+  --drawer-bg: #2b2b2b;
+  --overlay: rgba(0, 0, 0, 0.58);
+  --popup: #2b2b2b;
+  --key-bg: #272727;
+  --key-border: #3b3b3b;
+  --key-shadow: 0 1.5px 0 #0c0c0c;
+  --shadow-card: none;
+  --shadow-float: 0 12px 40px rgba(0, 0, 0, 0.5);
+  --band: #1e1e1e;
+  --band-edge: rgba(255, 255, 255, 0.05);
+  --board-shadow: 0 3px 0 var(--board-wall), 0 10px 24px rgba(0, 0, 0, 0.4);
+  --mode-yolo-text: #f0847d;
+  --mode-chat-text: #8fb8fa;
+  --mode-plan-text: #8ae18f;
+}
+
+/*
+ * How tall the title bar is. The side sheet starts right under it, so the two
+ * read the same number: change it here and both move (the traffic lights are
+ * centered on half of it in src-tauri/src/lib.rs).
+ */
+:root {
+  --titlebar-height: 36px;
+}
+
+/*
+ * The board itself, as drawn on its plate: a graphite chassis with black
+ * keycaps, lit from above. The plate and the recesses the keys sit in are
+ * gray on purpose, lighter than the keycaps: black on black, the keys would
+ * sink into the board. Raised parts (plate, keycaps, knob) have a wall and a
+ * shadow under them; the recesses (the tray, the wells) are a step darker
+ * than the plate, with a shadow inside. It looks the same next to a light
+ * window and a dark one, so these stay as they are in both themes. Rings and
+ * lights on it are white: they have to stand out from the black keycaps and
+ * the red ones alike.
+ */
+:root {
+  --board: #404040;
+  --board-wall: #1f1f1f;
+  --board-edge: rgba(255, 255, 255, 0.08);
+  --board-recess: #303030;
+  --board-ink: #b4b4b4;
+  --board-led: #fbfbfa;
+  /* The same light on a key that was changed from how it left the factory. */
+  --board-led-changed: #ffb43a;
+  --cap-face: #1a1a1a;
+  --cap-face-hover: #222222;
+  --cap-face-down: #2e2e2e;
+  --cap-wall: #070707;
+  --cap-edge: rgba(0, 0, 0, 0.18);
+  --cap-legend: #edf0ee;
+  /* The Enter and the voice keycap are red; the rest is black. */
+  --cap-red: #c9322a;
+  --cap-red-hover: #d74237;
+  --cap-red-down: #a4251d;
+  --cap-red-wall: #6b120d;
+  --knob-ridge: #3e3e3e;
+  --knob-groove: #1a1a1a;
+  --knob-face: #1f1f1f;
+  --knob-face-light: #272727;
+  --switch-red: #ef5a4e;
+  --switch-red-deep: #9c1d16;
+
+  /*
+   * The three dial positions, lit the way the board lights them: YOLO red,
+   * CHAT blue, PLAN green. `-dim` is the color written on the dark plate,
+   * `-text` on a surface of the window, `-ink` on top of it once it is lit.
+   */
+  --mode-yolo: #d93228;
+  --mode-yolo-dim: #f0847d;
+  --mode-yolo-ink: #ffffff;
+  --mode-chat: #2468e0;
+  --mode-chat-dim: #8fb8fa;
+  --mode-chat-ink: #ffffff;
+  --mode-plan: #45c24f;
+  --mode-plan-dim: #8ae18f;
+  --mode-plan-ink: #07140a;
+}
+
+/*
+ * Whatever floats over the page: the side sheet, a dialog, a toast. Its
+ * background is `--popup` (the sheet's is `--drawer-bg`).
+ */
+.popup {
+  background: var(--popup);
+}
+
+/*
+ * In the dark theme the page is nearly black, so a floating layer is plainly
+ * gray, and everything on that gray keeps its steps: fields and buttons a
+ * shade lighter still, outlines lighter to match, secondary text brightened
+ * to stay readable on the lighter ground.
+ */
+:root[data-theme='dark'] .sheet-panel,
+:root[data-theme='dark'] .popup {
+  --surface: #363636;
+  --surface-2: #323232;
+  --surface-3: #404040;
+  --border: #3f3f3f;
+  --border-strong: #525252;
+  --text-2: #b4b4b4;
+  --text-3: #9a9a9a;
+  --key-bg: #3a3a3a;
+  --key-border: #4d4d4d;
+  --key-shadow: 0 1.5px 0 #212121;
+}
+
+/* Marks a dial position wherever one is named, in the color the board lights it. */
+.mode-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--mode-color);
+  vertical-align: 1px;
+}
+
+.mode-yolo {
+  --mode-color: var(--mode-yolo);
+  --mode-dim: var(--mode-yolo-dim);
+  --mode-text: var(--mode-yolo-text);
+  --mode-ink: var(--mode-yolo-ink);
+}
+
+.mode-chat {
+  --mode-color: var(--mode-chat);
+  --mode-dim: var(--mode-chat-dim);
+  --mode-text: var(--mode-chat-text);
+  --mode-ink: var(--mode-chat-ink);
+}
+
+.mode-plan {
+  --mode-color: var(--mode-plan);
+  --mode-dim: var(--mode-plan-dim);
+  --mode-text: var(--mode-plan-text);
+  --mode-ink: var(--mode-plan-ink);
+}
+
+html,
+body,
+#app {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  overflow: hidden;
+  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Helvetica Neue', sans-serif;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text);
+  background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+}
+
+::-webkit-scrollbar-thumb {
+  border-radius: 8px;
+  background: var(--border-strong);
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* Shared building blocks. */
+.card {
+  background: var(--surface-2);
+  border-radius: 16px;
+}
+
+.card-flat {
+  background: var(--surface);
+  border-radius: 16px;
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+}
+
+.block-label {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 32px;
+  padding: 0 16px;
+  border: 1px solid var(--border-strong);
+  border-radius: 9px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background 0.12s, border-color 0.12s;
+}
+
+.btn:hover:not(:disabled) {
+  background: var(--surface-3);
+}
+
+.btn-primary {
+  border-color: transparent;
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+.btn-accent {
+  border-color: var(--accent);
+  background: var(--surface);
+  color: var(--accent-text);
+}
+
+.btn-danger {
+  border-color: var(--danger-border);
+  background: var(--surface);
+  color: var(--danger);
+}
+
+.btn-danger:hover:not(:disabled) {
+  background: var(--danger-soft);
+}
+
+.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 22px;
+  line-height: 1;
+}
+
+.icon-btn:hover {
+  background: var(--surface-3);
+}
+
+/* A small tag for the kind of binding (快捷键 / 多媒体 / ReAI 动作 …). */
+.chip {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 6px;
+  background: var(--surface-3);
+  color: var(--text-2);
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.chip-accent {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.chip-muted {
+  color: var(--text-3);
+}

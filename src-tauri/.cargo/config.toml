@@ -1,0 +1,8 @@
+# Cargo settings for this app only.
+#
+# `cargo run` (what `pnpm tauri dev` calls) starts the app through a script
+# that signs it first, so macOS keeps treating it as the same app across
+# rebuilds and does not ask for its permissions again. See the script.
+
+[target.aarch64-apple-darwin]
+runner = "../scripts/sign-dev-app.sh"

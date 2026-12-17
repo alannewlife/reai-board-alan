@@ -41,7 +41,12 @@ export type BridgeEvent =
   | { type: 'search'; search: SearchState }
   | { type: 'bindings'; bindings: KeyBinding[] }
   | { type: 'key'; index: number; pressed: boolean }
-  | { type: 'mode'; mode: BoardMode }
+  /**
+   * Where the dial is, as the keyboard itself said (`src-tauri/src/dial.rs`);
+   * `null` until it has — after connecting, and after the SDK guessed at CHAT,
+   * which is not believed.
+   */
+  | { type: 'mode'; mode: BoardMode | null }
   | { type: 'mic'; mic: MicState }
   /** Keyboard apps that were already open before Alan; the board is not used until they are gone. */
   | { type: 'conflict'; holders: string[] }

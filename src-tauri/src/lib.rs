@@ -4,6 +4,7 @@
 mod audio;
 mod ble_target;
 mod board;
+mod dial;
 mod engine;
 mod edge_profile;
 mod editor;

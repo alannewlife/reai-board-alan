@@ -1,7 +1,7 @@
 //! Temporary application profile. The normal engine keeps the physical dial;
 //! this profile never writes to it or to the user's configuration.
 use crate::engine::{Engine, Input, Step};
-use crate::rules::{Action, Rules};
+use crate::rules::{Action, Rules, holdable};
 use std::collections::BTreeSet;
 
 const TAB: u8 = 3;
@@ -46,6 +46,11 @@ impl EdgeProfile {
         self.down.clear();
         self.used_action = false;
         self.shared.reset()
+    }
+
+    /// Whether a key that can be held is down right now.
+    pub fn holding(&self) -> bool {
+        self.down.iter().any(|key| holdable(*key)) || self.shared.holding()
     }
 
     pub fn feed(&mut self, input: Input) -> Vec<Step> {
@@ -115,6 +120,11 @@ impl Profiles {
 
     pub fn reset(&mut self) -> Vec<Step> {
         if self.in_edge { self.edge.reset() } else { self.physical.reset() }
+    }
+
+    /// Whether a key that can be held is down right now, on the layer that owns the keys.
+    pub fn holding(&self) -> bool {
+        if self.in_edge { self.edge.holding() } else { self.physical.holding() }
     }
 }
 

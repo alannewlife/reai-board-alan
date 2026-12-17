@@ -9,6 +9,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use tokio::runtime::Handle;
 
 use crate::engine::{Input, Step};
+use crate::dial::Mode;
 use crate::edge_profile::{self, Profiles};
 use crate::events::BridgeEvent;
 use crate::executor;
@@ -129,12 +130,43 @@ impl Runner {
         self.run(steps);
     }
 
-    /// The keyboard went away: no key is down any more.
+    /// The keyboard went away: no key is down any more, and where its dial
+    /// is is not known until the keyboard says.
     pub fn reset(&self) {
         let _one_at_a_time = self.stepping.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        let steps = self.engine.lock().unwrap().reset();
+        let steps = {
+            let mut engine = self.engine.lock().unwrap();
+            let mut steps = engine.reset();
+            steps.extend(engine.feed(Input::DialUnknown));
+            steps
+        };
         self.fn_since.lock().unwrap().take();
         self.run(steps);
+    }
+
+    /// Where the dial is, as far as Alan can tell (`dial.rs`): from here on a
+    /// rule scoped to that position is live, and the others are not.
+    pub fn dial_at(&self, mode: Mode, how: &str) {
+        let _one_at_a_time = self.stepping.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.sync_profile();
+        let steps = self.engine.lock().unwrap().feed(Input::Mode(mode.name().to_string()));
+        self.run(steps);
+        log::info!("dial at {}: {how}", mode.name());
+    }
+
+    /// Nothing is known about the dial (`dial.rs`): a rule scoped to a
+    /// position is live nowhere until the keyboard says.
+    pub fn dial_unknown(&self) {
+        let _one_at_a_time = self.stepping.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.sync_profile();
+        let steps = self.engine.lock().unwrap().feed(Input::DialUnknown);
+        self.run(steps);
+        log::info!("dial not known");
+    }
+
+    /// Whether a key that can be held is down right now.
+    pub fn holding(&self) -> bool {
+        self.engine.lock().unwrap().holding()
     }
 
     /// Presses an action now, whatever the keyboard is doing. For the window's

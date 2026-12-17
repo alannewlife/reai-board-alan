@@ -14,6 +14,8 @@ pub enum Input {
     Key { index: u8, pressed: bool },
     /// Where the dial is: "YOLO", "CHAT" or "PLAN".
     Mode(String),
+    /// The keyboard is gone, or back and has not said where its dial is yet.
+    DialUnknown,
 }
 
 /// What the caller has to do about an input.
@@ -117,9 +119,21 @@ impl Engine {
                 self.mode = Some(mode);
                 self.end_selection()
             }
+            // Nothing is known about the dial: a rule scoped to a position is
+            // not live until the keyboard says where the dial is.
+            Input::DialUnknown => {
+                if self.mode.take().is_none() { return Vec::new(); }
+                self.spent.extend(self.down.iter().copied());
+                self.end_selection()
+            }
             Input::Key { index, pressed: true } => self.key_down(index),
             Input::Key { index, pressed: false } => self.key_up(index),
         }
+    }
+
+    /// Whether a key that can be held is down right now.
+    pub fn holding(&self) -> bool {
+        self.down.iter().any(|key| holdable(*key))
     }
 
     fn key_down(&mut self, index: u8) -> Vec<Step> {
@@ -264,6 +278,7 @@ mod tests {
     const BRIGHTER: Action = Action::Shortcut { mods: FN, usage: 0x3b };
     /// New as the Mac's `fn` key.
     const FN_KEY: Action = Action::Shortcut { mods: FN, usage: 0 };
+    const SPACE: Action = Action::Shortcut { mods: 0, usage: 0x2c };
 
     /// The usual pair: hold the knob push and turn; the knob push mutes on its own.
     fn knob_chords() -> Engine {
@@ -415,6 +430,53 @@ mod tests {
         assert!(up(&mut engine, 8).is_empty());
         assert_eq!(down(&mut engine, 7), [Step::Selection(true)]);
         assert_eq!(engine.set_rules(Rules::default()), [Step::Selection(false)]);
+    }
+
+    #[test]
+    fn with_nothing_known_about_the_dial_only_what_is_scoped_to_nothing_is_live() {
+        let mut engine = Engine::default();
+        engine.set_rules(Rules::parse(
+            r#"{"keys":[
+                {"index":7,"action":{"kind":"shortcut","mods":0,"usage":44}},
+                {"index":7,"mode":"CHAT","action":{"kind":"media","usage":226}}],
+            "chords":[{"id":"a","held":[2],"trigger":0,"modes":["CHAT"],"action":{"kind":"media","usage":233}},
+                      {"id":"b","held":[2],"trigger":1,"action":{"kind":"media","usage":226}}]}"#,
+        )
+        .unwrap());
+        engine.feed(Input::Mode("CHAT".into()));
+        assert!(down(&mut engine, 2).is_empty());
+        assert_eq!(knob_turn(&mut engine, 0), [Step::Fire(Action::Media { usage: 233 })]);
+        assert!(up(&mut engine, 2).is_empty());
+        assert_eq!(down(&mut engine, 7), [Step::Hold(MUTE)]);
+        up(&mut engine, 7);
+        // The keyboard went away and has not said where its dial is since.
+        engine.feed(Input::DialUnknown);
+        assert!(down(&mut engine, 2).is_empty());
+        assert!(knob_turn(&mut engine, 0).is_empty());
+        // A chord for every position still goes.
+        assert_eq!(knob_turn(&mut engine, 1), [Step::Fire(MUTE)]);
+        assert!(up(&mut engine, 2).is_empty());
+        assert_eq!(down(&mut engine, 7), [Step::Hold(SPACE)]);
+        up(&mut engine, 7);
+        // Until the keyboard says.
+        engine.feed(Input::Mode("CHAT".into()));
+        assert_eq!(down(&mut engine, 7), [Step::Hold(MUTE)]);
+    }
+
+    #[test]
+    fn a_key_that_can_be_held_down_is_known_to_be() {
+        let mut engine = knob_chords();
+        engine.rules.keys.push(KeyRule { mode: None, index: 5, action: BRIGHTER });
+        assert!(!engine.holding());
+        down(&mut engine, 5);
+        assert!(engine.holding());
+        up(&mut engine, 5);
+        // A knob turn is over at once: it holds nothing.
+        knob_turn(&mut engine, 0);
+        assert!(!engine.holding());
+        // Nor does the dial, which is down the whole time it rests on an endpoint.
+        down(&mut engine, 9);
+        assert!(!engine.holding());
     }
 
     #[test]

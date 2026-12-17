@@ -1,13 +1,14 @@
 //! Owns the board SDK: starts it, forwards its events to the window, keeps the
 //! microphone running, and stays off the keyboard while another app has it.
 
+use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use reai_board_sdk::kernel::event::HostBindingState;
-use reai_board_sdk::kernel::protocol_hid::{KeyConfig, KeyInfo, ACTIVE_KEY_COUNT};
+use reai_board_sdk::kernel::event::{HostBindingState, ModeSource};
+use reai_board_sdk::kernel::protocol_hid::{KeyConfig, KeyInfo, ACTIVE_KEY_COUNT, WorkMode};
 use reai_board_sdk::virtual_mic::{VirtualMic, VirtualMicConfig};
 use reai_board_sdk::{BoardConfig, BoardDevice, BoardEvent, ConnectionType};
 use tauri::{AppHandle, Emitter, Manager};
@@ -17,6 +18,7 @@ use tokio::task::JoinHandle;
 
 use crate::audio::{AudioManager, MeteredSink};
 use crate::ble_target;
+use crate::dial::{Change, Dial, Mode, News, Now};
 use crate::engine::Input;
 use crate::events::{
     BridgeEvent, DeviceInfoPayload, KeyBindingPayload, MicState, MicStatus, SearchState,
@@ -34,6 +36,91 @@ const CONFIG_READ_ATTEMPTS: u32 = 3;
 /// How long one error stays quiet before it may be shown again.
 const ERROR_QUIET: Duration = Duration::from_secs(30);
 
+/// How long the keyboard must have been quiet — nothing held, nothing
+/// reported — before the hand is taken to be off the board, and so able to
+/// have been at the dial (`dial.rs`).
+const PAUSE: Duration = Duration::from_millis(350);
+/// How often the window's picture of the dial is brought up to date, where
+/// that takes a question (`dial.rs`). While the window is shut nothing is asked.
+const DIAL_TICK: Duration = Duration::from_secs(2);
+/// How long a question about the dial may take: the one in front of it, and
+/// then its own answer. A key waiting on it waits no longer.
+const ASK_WAIT: Duration = Duration::from_millis(400);
+/// After a question the keyboard did not answer, this long passes before the next.
+const ASK_REST: Duration = Duration::from_secs(2);
+
+/// The time-keeping half of asking the keyboard about its dial. Which
+/// questions are worth asking is `dial.rs`; this one only sees that they are
+/// asked one at a time, that none is waited for too long, and that the
+/// keyboard is left alone for a moment after it did not answer. It talks to
+/// nothing itself.
+#[derive(Default)]
+struct Asking {
+    /// Held while a question is out — until its answer is put to work, so
+    /// that whoever waits for the turn finds the dial already told.
+    out: tokio::sync::Mutex<()>,
+    /// How the last question ended and when: answered, or not.
+    last: Mutex<Option<(Instant, bool)>>,
+}
+
+impl Asking {
+    /// Whether a question is out.
+    fn busy(&self) -> bool {
+        self.out.try_lock().is_err()
+    }
+
+    /// Waits for the turn to ask, no longer than `wait`. `None` when it did not come.
+    async fn turn(&self, wait: Duration) -> Option<tokio::sync::MutexGuard<'_, ()>> {
+        tokio::time::timeout(wait, self.out.lock()).await.ok()
+    }
+
+    /// Waits for the question that is out to be done with, no longer than
+    /// `wait`. Whether it was.
+    async fn wait_turn(&self, wait: Duration) -> bool {
+        tokio::time::timeout(wait, self.out.lock()).await.is_ok()
+    }
+
+    /// Puts a question to the keyboard and waits for its answer, no longer
+    /// than `wait`. The keyboard's own refusal comes through as it is.
+    async fn answered<T>(&self, wait: Duration, ask: impl Future<Output = Result<T, String>>) -> Result<T, String> {
+        let answer = match tokio::time::timeout(wait, ask).await {
+            Ok(answer) => answer,
+            Err(_) => Err(format!("no answer within {wait:?}")),
+        };
+        *self.last.lock().unwrap() = Some((Instant::now(), answer.is_ok()));
+        answer
+    }
+
+    /// Whether a question the keyboard did not answer ended too recently to
+    /// ask another, as of `now`.
+    fn resting_at(&self, now: Instant) -> bool {
+        matches!(*self.last.lock().unwrap(), Some((at, false)) if now.saturating_duration_since(at) < ASK_REST)
+    }
+
+    /// Whether the keyboard answered within `while_` of `now`.
+    fn answered_within(&self, while_: Duration, now: Instant) -> bool {
+        matches!(*self.last.lock().unwrap(), Some((at, true)) if now.saturating_duration_since(at) < while_)
+    }
+}
+
+/// When the keyboard last reported a key: from that it is told whether it is
+/// quiet — the hand off the board.
+#[derive(Default)]
+struct Quiet(Option<Instant>);
+
+impl Quiet {
+    /// A key is reported at `now`. Whether the keyboard was quiet before it.
+    fn key(&mut self, now: Instant) -> bool {
+        std::mem::replace(&mut self.0, Some(now)).is_none_or(|at| now.saturating_duration_since(at) >= PAUSE)
+    }
+
+    /// Whether the keyboard is quiet at `now`: nothing held, and nothing
+    /// reported for [`PAUSE`].
+    fn at(&self, now: Instant, holding: bool) -> bool {
+        !holding && self.0.is_none_or(|at| now.saturating_duration_since(at) >= PAUSE)
+    }
+}
+
 pub struct BoardService {
     app: AppHandle,
     runtime: Handle,
@@ -43,6 +130,12 @@ pub struct BoardService {
     started: AtomicBool,
     /// Chords and the keys Alan presses itself.
     runner: Arc<Runner>,
+    /// Where the dial is, as far as Alan can tell.
+    dial: Mutex<Dial>,
+    /// When the keyboard last reported a key.
+    quiet: Mutex<Quiet>,
+    /// How the questions about the dial take turns and their time.
+    asking: Asking,
 }
 
 #[derive(Default)]
@@ -74,7 +167,8 @@ struct ServiceState {
 struct Told {
     device_info: Option<DeviceInfoPayload>,
     bindings: Option<Vec<KeyBindingPayload>>,
-    mode: Option<String>,
+    /// The last thing told about the dial: `None` in there is "nothing is known".
+    mode: Option<Option<String>>,
 }
 
 struct Running {
@@ -86,7 +180,7 @@ struct Running {
 impl BoardService {
     pub fn new(app: AppHandle, runtime: Handle) -> Arc<Self> {
         let runner = Runner::new(app.clone(), runtime.clone());
-        Arc::new(Self {
+        let service = Arc::new(Self {
             app,
             runtime,
             runner,
@@ -94,7 +188,15 @@ impl BoardService {
             state: Mutex::new(ServiceState::default()),
             wake: Notify::new(),
             started: AtomicBool::new(false),
-        })
+            dial: Mutex::new(Dial::default()),
+            quiet: Mutex::new(Quiet::default()),
+            asking: Asking::default(),
+        });
+        // The keyboard does not always speak for its dial: it is looked at
+        // now and then, where that is worth doing (dial.rs).
+        let ticker = Arc::clone(&service);
+        service.runtime.spawn(async move { ticker.dial_ticker().await });
+        service
     }
 
     /// Begin (or resume) talking to the keyboard.
@@ -369,6 +471,9 @@ impl BoardService {
             running.audio.stop();
             running.device.shutdown_with_offline().await;
             self.runner.reset();
+            // Nor is where its dial was: the next keyboard to connect starts over.
+            let changes = self.dial.lock().unwrap().hear(News::Gone);
+            self.dial_changed(&changes, "the board SDK was stopped");
             // Nothing is looked for while the SDK is off.
             self.set_search(SearchState::UsbOnly);
             self.emit(BridgeEvent::Connection {
@@ -461,13 +566,17 @@ impl BoardService {
                     audio.start();
                 }
                 self.schedule_config_read(Arc::clone(device));
+                // Where the dial is starts over: nothing is known until the keyboard says.
+                self.dial_news(device, News::Connected, "the keyboard connected").await;
             }
             BoardEvent::Connection(_) => {
                 if let Some((_, audio)) = self.running() {
                     audio.stop();
                 }
-                // Whatever was held on the keyboard, its release is not coming.
+                // Whatever was held on the keyboard, its release is not coming,
+                // and where its dial is will not be known when it comes back.
                 self.runner.reset();
+                self.dial_news(device, News::Gone, "the keyboard went away").await;
                 self.emit(BridgeEvent::Connection {
                     connection: None,
                     device_info: None,
@@ -493,20 +602,39 @@ impl BoardService {
             }
             BoardEvent::KeyPress(key) => {
                 let index = key.key_index as u8;
+                // Whether the keyboard was quiet before this press: then the
+                // hand may have been at the dial since it last reported a key.
+                let paused = self.quiet.lock().unwrap().key(Instant::now());
+                // Before the key goes down, the dial is where Alan thinks it
+                // is, or the keyboard is asked first (dial.rs).
+                if key.pressed {
+                    self.settle_dial(paused).await;
+                }
+                self.dial_news(device, News::Touched, "a key was reported").await;
                 // Only this board's twelve keys come through here, so the log
                 // can hold every one of them: it is how a press is followed.
                 log::info!("key {index} {}", if key.pressed { "down" } else { "up" });
                 self.runner.feed(Input::Key { index, pressed: key.pressed });
                 self.emit(BridgeEvent::Key { index, pressed: key.pressed });
             }
-            BoardEvent::ModeChange(mode) => {
-                // Where the dial is, in the same trail as the keys: a chord that
-                // depends on it can only be read back with both.
-                log::info!("dial at {}", mode.mode);
-                self.runner.feed(Input::Mode(mode.mode.clone()));
-                self.emit(BridgeEvent::Mode {
-                    mode: mode.mode.clone(),
-                });
+            BoardEvent::ModeChange(change) => {
+                let said = Mode::named(&change.mode);
+                // The SDK asks the keyboard once when it connects: that is an
+                // answer, as good as Alan's own.
+                if let (ModeSource::Connection, Some(at)) = (&change.source, said) {
+                    let changes = self.dial.lock().unwrap().told(at);
+                    self.dial_changed(&changes, "the SDK asked the keyboard at connect");
+                    return;
+                }
+                let (news, why) = match said {
+                    // The dial's own key value came in: it rests on that
+                    // endpoint, and that is believed at once.
+                    Some(at) if at.is_endpoint() => (News::Arrived(at), "the dial's own key came in"),
+                    // Anything else the SDK says about the dial — its CHAT —
+                    // is only asked about (dial.rs).
+                    _ => (News::MaybeLeft, "the SDK called it CHAT"),
+                };
+                self.dial_news(device, news, why).await;
             }
             BoardEvent::HostBinding(binding)
                 if binding.state == HostBindingState::BoundToOtherHost =>
@@ -529,6 +657,133 @@ impl BoardService {
             | BoardEvent::AiVoiceKey(_)
             | BoardEvent::Reconnect(_)
             | BoardEvent::HostBinding(_) => {}
+        }
+    }
+
+    // ----- where the dial is (dial.rs) -------------------------------------
+
+    /// Lets news of the dial sink in, does what it calls for, and asks the
+    /// keyboard when the news calls for that. `why` is for the log.
+    async fn dial_news(self: &Arc<Self>, device: &Arc<BoardDevice>, news: News, why: &'static str) {
+        let changes = self.dial.lock().unwrap().hear(news);
+        self.dial_changed(&changes, why);
+        if changes.contains(&Change::Ask) {
+            self.ask_dial(Arc::clone(device), why, true).await;
+        }
+    }
+
+    /// Puts what is now known about the dial to work, and tells the window.
+    fn dial_changed(&self, changes: &[Change], how: &str) {
+        for change in changes {
+            match *change {
+                Change::At(mode) => {
+                    self.runner.dial_at(mode, how);
+                    self.emit(BridgeEvent::Mode { mode: Some(mode.name().to_string()) });
+                }
+                Change::Unknown => {
+                    self.runner.dial_unknown();
+                    self.emit(BridgeEvent::Mode { mode: None });
+                }
+                Change::Ask => {}
+            }
+        }
+    }
+
+    /// Before a key goes down: has the keyboard say where the dial is, when
+    /// Alan cannot be sure it is where he thinks (`Dial::to_ask`). The key
+    /// waits for that, but no longer than the question may take.
+    async fn settle_dial(self: &Arc<Self>, paused: bool) {
+        let idle = paused && !self.runner.holding();
+        let worth = self.dial.lock().unwrap().to_ask(&Now { idle, ..Now::default() });
+        if !worth {
+            return;
+        }
+        // A question is out already — the tick's, or one the SDK's "CHAT"
+        // asked for. Its answer is as good as this key's own, and it is
+        // nearly here: the key waits for that one rather than asking again.
+        if self.asking.busy() && self.asking.wait_turn(ASK_WAIT).await {
+            return;
+        }
+        // The keyboard did not answer the last one: it is left alone for a
+        // moment, and the key goes with what is known.
+        if self.asking.resting_at(Instant::now()) {
+            return;
+        }
+        let Some(device) = self.device() else { return };
+        self.ask_dial(device, "a key went down", true).await;
+    }
+
+    /// Asks the keyboard where its dial is, and puts its answer to work.
+    /// `None` when nothing came back in time: the dial then stays where Alan
+    /// last thought it was. `out_loud`: whether the answer is worth a line in
+    /// the log — a key waited for it, or the tick merely looked.
+    async fn ask_dial(self: &Arc<Self>, device: Arc<BoardDevice>, why: &'static str, out_loud: bool) -> Option<Mode> {
+        // One question at a time, and the turn is held until the answer is
+        // put to work: whoever waits for it finds the dial already told.
+        let turn = match self.asking.turn(ASK_WAIT).await {
+            Some(turn) => turn,
+            None => {
+                log::warn!("cannot learn where the dial is ({why}): a question was out already for too long");
+                return None;
+            }
+        };
+        // Taken here, as the question goes out: the dial may have been heard
+        // from while this one waited for its turn, and that is newer.
+        let era = self.dial.lock().unwrap().era();
+        let answer = self
+            .asking
+            .answered(ASK_WAIT, async move { device.get_work_mode().await.map_err(|error| error.to_string()) })
+            .await;
+        let mode = match answer {
+            Ok(mode) => position(mode),
+            Err(error) => {
+                log::warn!("cannot learn where the dial is ({why}): {error}");
+                return None;
+            }
+        };
+        let how = format!("the keyboard said so, asked because {why}");
+        let mut dial = self.dial.lock().unwrap();
+        // Heard from while the question was out? That is newer, and the answer is left alone.
+        let heard_from = dial.era() != era;
+        let changes = if heard_from { Vec::new() } else { dial.answered(era, mode) };
+        drop(dial);
+        if !heard_from && changes.is_empty() {
+            // Where Alan thought it was. A key may have waited for this, so it goes in the log.
+            log::log!(if out_loud { log::Level::Info } else { log::Level::Debug }, "dial still at {}: {how}", mode.name());
+        }
+        self.dial_changed(&changes, &how);
+        drop(turn);
+        Some(mode)
+    }
+
+    /// Whether the window is on screen: only then is its picture of the dial
+    /// worth asking the keyboard for.
+    fn window_shown(&self) -> bool {
+        self.app.get_webview_window(crate::MAIN_WINDOW).is_some_and(|window| window.is_visible().unwrap_or(false))
+    }
+
+    /// Looks at the dial now and then, where the keyboard cannot be relied on
+    /// to speak for it (`Dial::to_show`). A key that goes down is looked
+    /// after by `settle_dial`; this only keeps the window's picture true, and
+    /// never gets in the way of a key.
+    async fn dial_ticker(self: Arc<Self>) {
+        let mut ticker = tokio::time::interval(DIAL_TICK);
+        loop {
+            ticker.tick().await;
+            // Cheap things first; the window is asked only when its picture may be stale.
+            let unsure = self.dial.lock().unwrap().unsure();
+            let idle = unsure && !self.asking.busy() && self.quiet.lock().unwrap().at(Instant::now(), self.runner.holding());
+            if !idle {
+                continue;
+            }
+            let recent = self.asking.answered_within(DIAL_TICK, Instant::now());
+            let now = Now { idle, shown: self.window_shown(), recent };
+            if !self.dial.lock().unwrap().to_show(&now) {
+                continue;
+            }
+            let Some(device) = self.device() else { continue };
+            let service = Arc::clone(&self);
+            self.runtime.spawn(async move { service.ask_dial(device, "the dial may have moved unseen", false).await; });
         }
     }
 
@@ -740,6 +995,15 @@ fn connection_name(connection: Option<ConnectionType>) -> Option<&'static str> {
     }
 }
 
+/// The dial position the keyboard named in its answer.
+fn position(mode: WorkMode) -> Mode {
+    match mode {
+        WorkMode::Chat => Mode::Chat,
+        WorkMode::Yolo => Mode::Yolo,
+        WorkMode::Plan => Mode::Plan,
+    }
+}
+
 fn to_payloads(config: &KeyConfig) -> Vec<KeyBindingPayload> {
     config
         .keys
@@ -814,6 +1078,95 @@ fn user_facing(message: &str) -> Option<String> {
 
 /// How the window tells this reason apart from other errors.
 const INPUT_MONITORING_HINT: &str = "需要「输入监控」权限";
+
+/// How the questions about the dial take their turns and their time, with a
+/// keyboard that answers as the test wants.
+#[cfg(test)]
+mod asking_tests {
+    use super::{ASK_REST, ASK_WAIT, PAUSE, Asking, Quiet};
+    use std::future::pending;
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    #[tokio::test]
+    async fn an_answer_comes_back_as_it_is_and_the_keyboard_is_not_left_alone() {
+        let asking = Asking::default();
+        assert!(!asking.busy());
+        assert_eq!(asking.answered(ASK_WAIT, async { Ok::<_, String>(7) }).await, Ok(7));
+        assert!(!asking.resting_at(Instant::now()));
+        assert!(asking.answered_within(Duration::from_millis(1), Instant::now()));
+    }
+
+    #[tokio::test]
+    async fn a_question_nothing_answers_is_given_up_and_the_keyboard_is_left_alone_for_a_while() {
+        let asking = Asking::default();
+        let asked_at = Instant::now();
+        let answer = asking.answered(Duration::from_millis(40), pending::<Result<u8, String>>()).await;
+        assert_eq!(answer.unwrap_err(), "no answer within 40ms");
+        assert!(asked_at.elapsed() >= Duration::from_millis(40), "given up on before the wait was up");
+        assert!(asking.resting_at(Instant::now()));
+        assert!(!asking.resting_at(Instant::now() + ASK_REST));
+        // Nor counted as an answer.
+        assert!(!asking.answered_within(Duration::from_secs(60), Instant::now()));
+    }
+
+    #[tokio::test]
+    async fn a_refusal_leaves_the_keyboard_alone_too_until_the_next_answer() {
+        let asking = Asking::default();
+        let refused = asking.answered(ASK_WAIT, async { Err::<u8, _>("the keyboard is not connected".to_string()) }).await;
+        assert_eq!(refused.unwrap_err(), "the keyboard is not connected");
+        assert!(asking.resting_at(Instant::now()));
+        assert_eq!(asking.answered(ASK_WAIT, async { Ok::<_, String>(1) }).await, Ok(1));
+        assert!(!asking.resting_at(Instant::now()));
+    }
+
+    #[tokio::test]
+    async fn the_turn_is_one_at_a_time_and_held_until_let_go() {
+        let asking = Arc::new(Asking::default());
+        assert!(!asking.busy());
+        let first = asking.turn(Duration::from_millis(10)).await;
+        assert!(first.is_some());
+        assert!(asking.busy());
+        // No turn while the first holds it.
+        assert!(asking.turn(Duration::from_millis(20)).await.is_none());
+        assert!(!asking.wait_turn(Duration::from_millis(20)).await);
+        drop(first);
+        assert!(!asking.busy());
+        assert!(asking.wait_turn(Duration::from_millis(20)).await);
+    }
+
+    #[tokio::test]
+    async fn waiting_for_the_turn_ends_when_the_one_out_lets_it_go() {
+        let asking = Arc::new(Asking::default());
+        let turn = asking.turn(Duration::from_millis(10)).await;
+        let waiter = {
+            let asking = Arc::clone(&asking);
+            tokio::spawn(async move { asking.wait_turn(Duration::from_secs(5)).await })
+        };
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        drop(turn);
+        assert!(waiter.await.unwrap());
+    }
+
+    #[test]
+    fn the_keyboard_is_quiet_only_after_a_pause_with_nothing_held() {
+        let start = Instant::now();
+        let mut quiet = Quiet::default();
+        // Never reported to: quiet.
+        assert!(quiet.at(start, false));
+        // A key reported: not quiet, not even after most of the pause.
+        assert!(quiet.key(start));
+        assert!(!quiet.at(start, false));
+        assert!(!quiet.at(start + PAUSE - Duration::from_millis(1), false));
+        // After the pause, with nothing held.
+        assert!(quiet.at(start + PAUSE, false));
+        // But not while something is held, however long.
+        assert!(!quiet.at(start + Duration::from_secs(10), true));
+        // The next key says whether it followed a pause.
+        assert!(quiet.key(start + PAUSE));
+        assert!(!quiet.key(start + PAUSE + Duration::from_millis(100)));
+    }
+}
 
 #[cfg(test)]
 mod tests {

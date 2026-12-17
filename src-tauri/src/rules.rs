@@ -5,15 +5,14 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::dial::Mode;
+
 /// The `fn` bit of [`Action::Shortcut`]`::mods`. It is no HID modifier: the
 /// keyboard has no code for it, so only Alan can press it.
 pub const FN: u16 = 0x100;
 
 /// Everything [`Action::Shortcut`]`::mods` may hold: eight HID modifier bits and [`FN`].
 const MOD_BITS: u16 = 0xff | FN;
-
-/// The dial positions, as the SDK names them.
-const MODES: [&str; 3] = ["YOLO", "CHAT", "PLAN"];
 
 /// Keys that can be held down: the knob push, the voice key, ACTION, ENTER, TAB, NEW, ESC.
 pub fn holdable(key: u8) -> bool {
@@ -95,7 +94,7 @@ impl Rules {
         // One rule per key and scope: a later entry replaces an earlier one.
         let mut keys: Vec<KeyRule> = Vec::new();
         for rule in self.keys.drain(..) {
-            if rule.mode.as_deref().is_some_and(|m| !MODES.contains(&m)) || !can_press(rule.index) || !valid_key_action(rule.index, &rule.action) {
+            if rule.mode.as_deref().is_some_and(|m| Mode::named(m).is_none()) || !can_press(rule.index) || !valid_key_action(rule.index, &rule.action) {
                 continue;
             }
             keys.retain(|kept| kept.index != rule.index || kept.mode != rule.mode);
@@ -175,9 +174,7 @@ fn valid_key_action(index: u8, action: &Action) -> bool {
 }
 
 fn valid_modes(modes: &Option<Vec<String>>) -> bool {
-    modes.as_ref().map_or(true, |names| {
-        !names.is_empty() && names.iter().all(|name| MODES.contains(&name.as_str()))
-    })
+    modes.as_ref().map_or(true, |names| !names.is_empty() && names.iter().all(|name| Mode::named(name).is_some()))
 }
 
 #[cfg(test)]

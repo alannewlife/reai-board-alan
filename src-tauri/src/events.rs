@@ -72,8 +72,10 @@ pub enum BridgeEvent {
         index: u8,
         pressed: bool,
     },
+    /// Where the dial is, as the SDK names it; `None` until the keyboard has
+    /// said (`dial.rs`).
     Mode {
-        mode: String,
+        mode: Option<String>,
     },
     Mic {
         mic: MicState,
@@ -135,5 +137,10 @@ mod tests {
             serde_json::to_string(&SearchState::BoundElsewhere).unwrap(),
             r#""bound_elsewhere""#
         );
+
+        let event = BridgeEvent::Mode { mode: Some("YOLO".to_string()) };
+        assert_eq!(serde_json::to_string(&event).unwrap(), r#"{"type":"mode","mode":"YOLO"}"#);
+        let event = BridgeEvent::Mode { mode: None };
+        assert_eq!(serde_json::to_string(&event).unwrap(), r#"{"type":"mode","mode":null}"#);
     }
 }

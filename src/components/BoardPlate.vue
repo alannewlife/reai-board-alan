@@ -1177,7 +1177,7 @@ onBeforeUnmount(() => {
   color: inherit;
 }
 
-/* The slot the red switch moves in. */
+/* The slot the silver switch moves in. */
 .switch {
   grid-area: switch;
   position: relative;
@@ -1193,7 +1193,7 @@ onBeforeUnmount(() => {
   width: 15px;
   height: 34px;
   border-radius: 7.5px 7.5px 4px 4px;
-  background: linear-gradient(100deg, var(--switch-red), #c8322a 60%, var(--switch-red-deep));
+  background: linear-gradient(100deg, var(--switch-silver), #c2c4c3 60%, var(--switch-silver-deep));
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 38%), inset 0 -2px 0 rgb(0 0 0 / 25%), 0 3px 6px rgb(0 0 0 / 45%);
 }
 

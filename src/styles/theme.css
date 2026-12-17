@@ -133,8 +133,9 @@
   --knob-groove: #1a1a1a;
   --knob-face: #1f1f1f;
   --knob-face-light: #272727;
-  --switch-red: #ef5a4e;
-  --switch-red-deep: #9c1d16;
+  /* The dial's lever is silver; the three positions beside it carry the colors. */
+  --switch-silver: #f3f4f3;
+  --switch-silver-deep: #878a8b;
 
   /*
    * The three dial positions, lit the way the board lights them: YOLO red,

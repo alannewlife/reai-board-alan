@@ -12,13 +12,18 @@ ReAI Board Alan Edition 是为 **ReAI Vibe Board** 制作的独立 macOS 配套�
 
 ## 界面预览
 
+[下载演示视频（MP4，3 分 45 秒，7.6 MB）](https://github.com/alannewlife/reai-board-alan/releases/download/demo-video/reai-board-alan-demo.mp4)
+
 **浅色界面**
 
 ![浅色界面的键位和旋钮面板](docs/assets/preview-light.png)
 
-**深色界面**
+<details>
+<summary>深色界面</summary>
 
 ![深色界面显示蓝牙已连接、麦克风送声中和当前 CHAT 档位](docs/assets/preview-dark.png)
+
+</details>
 
 **按键设置**
 
@@ -39,3 +44,5 @@ pnpm tauri dev
 只想在浏览器预览界面，安装前端依赖后运行 `pnpm dev` 即可。
 
 应用源码采用 [MIT 许可](LICENSE)。官方 SDK 保留 [ReAI Team 的原有许可](https://github.com/ReAI-com/reai-board-sdk/blob/main/LICENSE)。
+
+[ReAI Vibe Board 硬件官网](https://ai-board.reai.com/zh)

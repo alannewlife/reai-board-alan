@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="240" viewBox="0 0 1120 240" role="img" aria-labelledby="title">
+  <title id="title">ReAI Board Alan Edition</title>
+  <defs>
+    <pattern id="grid" width="20" height="20" patternUnits="userSpaceOnUse">
+      <path d="M20 0H0V20" fill="none" stroke="#dad7d0" stroke-width="1"/>
+    </pattern>
+    <linearGradient id="panel" x2="1" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#3c3d3a"/>
+      <stop offset="1" stop-color="#242522"/>
+    </linearGradient>
+    <linearGradient id="dial" x2="0" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#3a3b38"/>
+      <stop offset="1" stop-color="#222321"/>
+    </linearGradient>
+    <clipPath id="cover">
+      <rect x="1" y="1" width="1118" height="238" rx="24"/>
+    </clipPath>
+  </defs>
+
+  <rect x="1" y="1" width="1118" height="238" rx="24" fill="#f1efeb" stroke="#d8d5ce" stroke-width="2"/>
+  <g clip-path="url(#cover)">
+    <rect x="760" y="1" width="360" height="238" fill="#e9e6df"/>
+    <rect x="760" y="1" width="360" height="238" fill="url(#grid)"/>
+    <path d="M760 1V239" stroke="#d8d5ce"/>
+  </g>
+
+  <g font-family="Arial, Helvetica, sans-serif">
+    <text x="56" y="141" font-size="65" font-weight="700" letter-spacing="-2.3" fill="#222321">ReAI Board</text>
+    <rect x="437" y="98" width="206" height="48" rx="11" fill="#c72f26"/>
+    <text x="540" y="130" text-anchor="middle" font-size="26" font-weight="700" fill="#fff">Alan Edition</text>
+  </g>
+
+  <g transform="translate(802 48)">
+    <rect x="0" y="6" width="276" height="144" rx="24" fill="#c8c4bb"/>
+    <rect width="276" height="144" rx="24" fill="url(#panel)" stroke="#444540" stroke-width="2"/>
+    <circle cx="73" cy="72" r="49" fill="#171816" stroke="#51524f" stroke-width="2"/>
+    <circle cx="73" cy="72" r="41" fill="none" stroke="#777975" stroke-width="8" stroke-dasharray="2 4"/>
+    <circle cx="73" cy="72" r="35" fill="url(#dial)" stroke="#1c1d1a" stroke-width="2"/>
+    <path d="M73 30v10" stroke="#f1efeb" stroke-width="3" stroke-linecap="round" transform="rotate(42 73 72)"/>
+    <rect x="141" y="29" width="111" height="92" rx="11" fill="#191a18"/>
+    <rect x="148" y="36" width="30" height="35" rx="6" fill="#373835" stroke="#4b4c47"/>
+    <rect x="148" y="78" width="30" height="36" rx="6" fill="#373835" stroke="#4b4c47"/>
+    <path d="M191 36h47a7 7 0 0 1 7 7v64a7 7 0 0 1-7 7h-24a7 7 0 0 1-7-7V77h-16a7 7 0 0 1-7-7V43a7 7 0 0 1 7-7z" fill="#c72f26" stroke="#dd443a"/>
+  </g>
+</svg>

@@ -2,7 +2,7 @@
 
 ReAI Board Alan Edition 是基于 ReAI 官方 SDK 开发的独立 macOS 配套桌面应用。
 
-一次面向 AI 时代的高效人机交互探索。
+探索 AI 时代更高效的人机交互方式。
 
 [ReAI Vibe Board 硬件官网](https://ai-board.reai.com/zh)
 

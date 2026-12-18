@@ -188,10 +188,14 @@ const UNSEEN_BY_SAVING =
   '这样保存后本应用就看不到这个键了：首页上按它不会亮，组合键里也用不了。想让本应用看得到它，只能保持出厂设置。'
 
 /** Whether the key is as it left the factory, so that there is nothing to put back. */
-const isFactory = computed(() => keyDef.value !== null && isFactoryKey(keyDef.value.index, board.bindings[keyDef.value.index], keysFor(scope.value)))
+const isFactory = computed(() => keyDef.value !== null && isFactoryKey(keyDef.value.index, board.bindings[keyDef.value.index], appKeys.all))
+const canRemoveScope = computed(() => !!exact.value && (scope.value !== null || overrides.value.length > 0))
 
 /** "恢复出厂" is only waiting for the keyboard then; nothing more to ask for. */
 const restorePending = computed(() => keyDef.value !== null && appKeys.pending.includes(keyDef.value.index))
+const canRestoreFactory = computed(() => restorePending.value
+  ? appKeys.all.some(rule => rule.index === props.index)
+  : !isFactory.value)
 
 /** True while the draft is the system media key matching a stored private ReAI code. */
 const offersEquivalent = computed(() => {
@@ -245,8 +249,8 @@ function disable() {
   void commit({ kind: 'disable-key', mode: scope.value, index: props.index })
 }
 
-function restoreFactory() {
-  void commit({ kind: 'restore-key', mode: scope.value, index: props.index })
+function restoreKey(mode: BoardMode | null | 'all') {
+  void commit({ kind: 'restore-key', mode, index: props.index })
 }
 
 function tryIt() {
@@ -318,6 +322,11 @@ function tryIt() {
           <p v-if="keyboardOnly" class="sheet-hint">CHAT 档只能由键盘自身发送，无法使用 fn。</p>
           <p v-else class="sheet-hint">由本应用在电脑上按出来（{{ whyApp }}）。键盘上的这个键保持出厂设置。</p>
           <p v-if="followsTheKey" class="sheet-hint">电脑上的键跟随实体按键一起按下和松开。</p>
+          <template v-if="scoped">
+            <p class="sheet-hint">本档单按不执行：单按这个键时跳过该档的动作，也不会沿用通用映射。</p>
+            <p class="sheet-hint">移除本档映射：该档回到通用映射，未设置通用映射时使用出厂键位。</p>
+          </template>
+          <p class="sheet-hint">恢复出厂：清除这个键的通用映射和所有分档映射。</p>
         </details>
       </div>
       <p v-if="byApp && board.access === false" class="sheet-notice">
@@ -369,16 +378,33 @@ function tryIt() {
         应用未识别
       </span>
     </div>
-    <button class="sheet-link" :disabled="board.busy || saving" type="button" @click="disable">不映射</button>
     <button
-      v-if="scope ? !!exact : !isFactory"
       class="sheet-link"
-      :disabled="board.busy || saving || restorePending"
+      :disabled="board.busy || saving"
       type="button"
-      :title="restorePending ? '连上键盘后自动改回' : '只改这一个键，别的键不动'"
-      @click="restoreFactory"
+      :title="scope ? '在本档单按这个键时不执行动作' : '默认单按时不执行动作，已有的分档映射仍优先'"
+      @click="disable"
     >
-      {{ scope ? '移除本档映射' : '恢复出厂' }}
+      {{ scope ? '本档单按不执行' : '单按不执行' }}
+    </button>
+    <button
+      v-if="canRemoveScope"
+      class="sheet-link"
+      :disabled="board.busy || saving"
+      type="button"
+      :title="scope ? '该档改用通用映射，未设置时使用出厂键位' : '移除通用映射，各档的专用映射仍生效'"
+      @click="restoreKey(scope)"
+    >
+      {{ scope ? '移除本档映射' : '移除通用映射' }}
+    </button>
+    <button
+      class="sheet-link"
+      :disabled="board.busy || saving || !canRestoreFactory"
+      type="button"
+      :title="restorePending && !canRestoreFactory ? '连上键盘后自动改回' : '清除这个键在所有档位的映射'"
+      @click="restoreKey('all')"
+    >
+      恢复出厂
     </button>
     <button class="sheet-link" :disabled="saving" type="button" @click="closeEditor">取消</button>
   </footer>

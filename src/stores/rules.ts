@@ -147,11 +147,11 @@ export function removeAppKey(index: number) {
 }
 
 /**
- * Puts one key back to how it left the factory: nothing pressed by the app,
- * and the factory code on the keyboard — owed until the keyboard is there.
+ * Removes mappings for one key in the requested scope and restores its
+ * factory code on the keyboard when it is available.
  */
-export async function restoreFactoryKey(index: number, mode: BoardMode | null): Promise<void> {
-  appKeys.all = appKeys.all.filter(rule => rule.index !== index || rule.mode !== (mode ?? undefined))
+export async function restoreFactoryKey(index: number, mode: BoardMode | null | 'all'): Promise<void> {
+  appKeys.all = appKeys.all.filter(rule => rule.index !== index || (mode !== 'all' && rule.mode !== (mode ?? undefined)))
   persist()
   await giveKeyboardTheFactoryCode(index)
 }

@@ -20,6 +20,12 @@ ReAI Board Alan Edition 是为 **ReAI Vibe Board** 制作的独立 macOS 配套�
 
 ![深色界面显示蓝牙已连接、麦克风送声中和当前 CHAT 档位](docs/assets/preview-dark.png)
 
+**按键设置**
+
+<img src="docs/assets/preview-key-settings.png" width="720" alt="Esc 键设置窗口，选中 CHAT 档，把 Esc 映射为退格">
+
+在新版设置页，「本档单按不执行」让这个键在当前档单按时无动作，「移除本档映射」让它回到通用映射，「恢复出厂」则清除这个键的全部自定义映射。
+
 ## 从源码运行
 
 把应用和 [ReAI 官方 SDK](https://github.com/ReAI-com/reai-board-sdk) 克隆到同一个父目录。应用直接使用 SDK 的 `main` 分支，无需修改 SDK。连接硬件需要 macOS、Xcode Command Line Tools、Rust 1.87+、CMake、Node.js 和 pnpm。

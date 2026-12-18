@@ -23,7 +23,7 @@ type Entry =
   | { kind: 'save-app-key'; mode: BoardMode | null; index: number; action: AppAction }
   | { kind: 'save-board-key'; index: number; binding: KeyBinding }
   | { kind: 'disable-key'; mode: BoardMode | null; index: number }
-  | { kind: 'restore-key'; mode: BoardMode | null; index: number }
+  | { kind: 'restore-key'; mode: BoardMode | null | 'all'; index: number }
   | { kind: 'test-key'; action: AppAction }
   | { kind: 'save-chord'; rule: ChordRule }
   | { kind: 'remove-chord'; id: string }
@@ -206,7 +206,10 @@ async function applyEntry(entry: Entry): Promise<boolean> {
       const current = board.bindings[entry.index]
       const alreadyFactory = current && sameBinding(current, factoryDefaults()[entry.index])
       await restoreFactoryKey(entry.index, entry.mode)
-      if (alreadyFactory && board.connection) showToast(`“${keyName(entry.index)}”已移除所选范围的映射`, 'info')
+      if (alreadyFactory && board.connection) {
+        const message = entry.mode === 'all' ? '已恢复出厂设置' : '已移除所选范围的映射'
+        showToast(`“${keyName(entry.index)}”${message}`, 'info')
+      }
       break
     }
     case 'save-chord':

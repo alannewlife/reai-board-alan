@@ -18,8 +18,7 @@
 
 2. **应用名和 Bundle ID 已按你的意思改了。**
    应用叫 ReAI Board Alan，Bundle ID 是 `com.reai.board-alan`，和官方的
-   ReAI Board Light（`com.reai.board-light`）不再同名。项目文件夹还叫 `reai-board-light`，
-   没有改，因为改名文件夹会动到正在运行的开发环境和工具链路径；要改的话你说一声。
+   ReAI Board Light（`com.reai.board-light`）不再同名。项目仓库和文件夹名为 `reai-board-alan`。
    改了 Bundle ID，系统的“输入监控”“蓝牙”授权要重新给一次。
    旧的开发版日志还在 `~/Library/Logs/com.reai.board-light.dev/`，可以删。
 

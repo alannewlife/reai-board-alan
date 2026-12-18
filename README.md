@@ -6,7 +6,7 @@ Tauri 2 + Vue 3，设备部分直接用 `reai-board-sdk`。
 > 这台电脑上还装着官方的 ReAI Board Light（`/Applications/ReAI Board Light.app`，0.4.1）。
 > 此定制版名为 ReAI Board，标题旁有 Alan Edition 红标。Bundle ID 为 `com.reai.board-alan`，与同名官方应用不同，
 > 两个可以同时装着。开发模式下，菜单栏里这个版本的名字带“（开发版）”。
-项目文件夹还叫 `reai-board-light`，没有跟着改。
+项目仓库和文件夹名为 `reai-board-alan`。
 
 ## 运行
 

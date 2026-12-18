@@ -1,6 +1,6 @@
 <h1 align="center"><img src="docs/assets/brand-cover.svg" alt="ReAI Board Alan Edition" width="960"></h1>
 
-ReAI Board Alan Edition 是为 **ReAI Vibe Board** 制作的独立 macOS 配套应用。
+ReAI Board Alan Edition 是基于ReAI官方SDK，制作的独立 macOS 配套桌面应用（目前只有Macbook版本）。
 
 [ReAI Vibe Board 硬件官网](https://ai-board.reai.com/zh)
 

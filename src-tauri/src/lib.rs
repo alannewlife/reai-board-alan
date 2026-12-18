@@ -306,17 +306,16 @@ fn use_bundled_mic_driver() {}
 
 /// Sits the traffic lights on the title's line: macOS centers them in its own
 /// thin titlebar, a few pixels above the middle of our header. The buttons
-/// live in the titlebar view, whose top edge is the window's top, so centering
-/// them on the header means placing them that far below its middle — in
-/// Cocoa's bottom-up coordinates, that is. macOS lays the buttons out again
-/// whenever the window moves, resizes, or changes screen, so this is not a
-/// one-time fix: it runs again on every such event.
+/// live in the titlebar view, whose top edge is the window's top. Place them
+/// on the same centerline as the title using Cocoa's bottom-up coordinates.
+/// macOS lays the buttons out again whenever the window moves, resizes, or
+/// changes screen, so the offset is reapplied on those events.
 #[cfg(target_os = "macos")]
 fn center_traffic_lights(ns_window: *mut std::ffi::c_void) {
     use objc2_app_kit::{NSWindow, NSWindowButton};
 
-    /// The middle of the app's header, from the window's top (height 36 / 2).
-    const HEADER_CENTER: f64 = 18.0;
+    /// Matches TitleBar.vue: half the 36-point header plus a 3-point offset.
+    const HEADER_CONTROLS_CENTER: f64 = 21.0;
 
     if ns_window.is_null() {
         return;
@@ -335,7 +334,7 @@ fn center_traffic_lights(ns_window: *mut std::ffi::c_void) {
         let container_height = container.bounds().size.height;
         let frame = button.frame();
         let mut origin = frame.origin;
-        origin.y = container_height - HEADER_CENTER - frame.size.height / 2.0;
+        origin.y = container_height - HEADER_CONTROLS_CENTER - frame.size.height / 2.0;
         button.setFrameOrigin(origin);
     }
 }

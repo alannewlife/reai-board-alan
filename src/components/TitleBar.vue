@@ -40,6 +40,12 @@ const about = ref<HTMLDialogElement | null>(null)
   padding-inline: 24px;
 }
 
+.title,
+.actions {
+  /* Keep the macOS window buttons on the same centerline in src-tauri/src/lib.rs. */
+  translate: 0 3px;
+}
+
 .title {
   display: flex;
   align-items: center;

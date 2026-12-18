@@ -79,12 +79,14 @@ watch(
 }
 
 .board-feedback {
-  min-height: 34px;
-  padding: 7px 0;
+  display: grid;
+  align-content: center;
+  min-height: 28px;
   color: var(--text-2);
   font-size: 13px;
-  line-height: 20px;
+  line-height: 14px;
   text-align: center;
+  white-space: pre-line;
   overflow-wrap: anywhere;
 }
 

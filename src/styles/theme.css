@@ -91,8 +91,7 @@
 
 /*
  * How tall the title bar is. The side sheet starts right under it, so the two
- * read the same number: change it here and both move (the traffic lights are
- * centered on half of it in src-tauri/src/lib.rs).
+ * read the same number. The title-bar controls sit 3px below its midpoint.
  */
 :root {
   --titlebar-height: 36px;

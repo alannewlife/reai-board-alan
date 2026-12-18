@@ -2,6 +2,8 @@
 
 ReAI Board Alan Edition 是为 **ReAI Vibe Board** 制作的独立 macOS 配套应用。
 
+[ReAI Vibe Board 硬件官网](https://ai-board.reai.com/zh)
+
 ## 主要功能
 
 - **自定义单键、组合键和拨杆档位。** 按键、旋钮按下和旋转都可以映射到快捷键或媒体键。组合键可以直接在实体键盘上录入，YOLO、CHAT、PLAN 三档可以各用一套键位。
@@ -42,5 +44,3 @@ pnpm tauri dev
 只想在浏览器预览界面，安装前端依赖后运行 `pnpm dev` 即可。
 
 应用源码采用 [MIT 许可](LICENSE)。官方 SDK 保留 [ReAI Team 的原有许可](https://github.com/ReAI-com/reai-board-sdk/blob/main/LICENSE)。
-
-[ReAI Vibe Board 硬件官网](https://ai-board.reai.com/zh)

@@ -13,6 +13,7 @@ pub const FN: u16 = 0x100;
 
 /// Everything [`Action::Shortcut`]`::mods` may hold: eight HID modifier bits and [`FN`].
 const MOD_BITS: u16 = 0xff | FN;
+const INDEPENDENT_KEY_MODES_VERSION: u32 = 3;
 
 /// Keys that can be held down: the knob push, the voice key, ACTION, ENTER, TAB, NEW, ESC.
 pub fn holdable(key: u8) -> bool {
@@ -101,6 +102,9 @@ impl Rules {
             keys.push(rule);
         }
         let is_fn_key = |key: u8| {
+            if self.version >= INDEPENDENT_KEY_MODES_VERSION {
+                return key_action(&keys, self.version, key, None).is_some_and(|action| action.is_fn_alone());
+            }
             keys.iter().any(|rule| rule.index == key && rule.mode.is_none() && rule.action.is_fn_alone())
                 && !keys.iter().any(|rule| rule.index == key && rule.mode.is_some() && !rule.action.is_fn_alone())
         };
@@ -139,10 +143,7 @@ impl Rules {
 
     /// What a key does on its own, if Alan is the one pressing it.
     pub fn key_action(&self, index: u8, mode: Option<&str>) -> Option<Action> {
-        self.keys.iter()
-            .filter(|rule| rule.index == index && (rule.mode.is_none() || rule.mode.as_deref() == mode))
-            .max_by_key(|rule| rule.mode.is_some())
-            .map(|rule| rule.action)
+        key_action(&self.keys, self.version, index, mode)
     }
 
     /// Whether this key is the Mac's `fn` key: pressed by Alan, as `fn` on its own.
@@ -160,6 +161,30 @@ impl Rules {
     pub fn is_held_in_a_chord(&self, key: u8, mode: Option<&str>) -> bool {
         self.chords.iter().any(|rule| rule.held.contains(&key) && Self::in_mode(&rule.modes, mode))
     }
+}
+
+fn key_action(keys: &[KeyRule], version: u32, index: u8, mode: Option<&str>) -> Option<Action> {
+    let in_mode = |mode| {
+        keys.iter()
+            .find(|rule| rule.index == index && rule.mode.as_deref() == mode)
+            .map(|rule| rule.action)
+    };
+    if version < INDEPENDENT_KEY_MODES_VERSION {
+        return in_mode(mode).or_else(|| in_mode(None));
+    }
+    if index > 8 {
+        // The dial endpoints are physical controls with one action each.
+        return in_mode(None);
+    }
+    if mode.is_some() {
+        return in_mode(mode);
+    }
+    // Until the dial is known, an action is usable only if all three agree.
+    let action = in_mode(Some(Mode::Yolo.name()))?;
+    [Mode::Chat, Mode::Plan]
+        .into_iter()
+        .all(|position| in_mode(Some(position.name())) == Some(action))
+        .then_some(action)
 }
 
 /// What a key on its own may do: something, or nothing at all.
@@ -357,6 +382,24 @@ mod tests {
         assert!(!Rules::in_mode(&scoped, None));
         assert!(Rules::in_mode(&None, Some("CHAT")));
         assert!(Rules::in_mode(&None, None));
+    }
+
+    #[test]
+    fn independent_single_key_settings_use_only_the_selected_position() {
+        let rules = Rules::parse(r#"{"version":3,"keys":[
+            {"index":5,"mode":"YOLO","action":{"kind":"shortcut","mods":0,"usage":42}},
+            {"index":5,"mode":"CHAT","action":{"kind":"nothing"}},
+            {"index":4,"mode":"YOLO","action":{"kind":"media","usage":233}},
+            {"index":4,"mode":"CHAT","action":{"kind":"media","usage":233}},
+            {"index":4,"mode":"PLAN","action":{"kind":"media","usage":233}},
+            {"index":9,"action":{"kind":"media","usage":226}}
+        ]}"#).unwrap();
+        assert_eq!(rules.key_action(5, Some("YOLO")), Some(Action::Shortcut { mods: 0, usage: 42 }));
+        assert_eq!(rules.key_action(5, Some("CHAT")), Some(Action::Nothing));
+        assert_eq!(rules.key_action(5, Some("PLAN")), None);
+        assert_eq!(rules.key_action(5, None), None);
+        assert_eq!(rules.key_action(4, None), Some(Action::Media { usage: 233 }));
+        assert_eq!(rules.key_action(9, Some("YOLO")), Some(Action::Media { usage: 226 }));
     }
 
     #[test]

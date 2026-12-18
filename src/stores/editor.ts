@@ -23,7 +23,7 @@ type Entry =
   | { kind: 'save-app-key'; mode: BoardMode | null; index: number; action: AppAction }
   | { kind: 'save-board-key'; index: number; binding: KeyBinding }
   | { kind: 'disable-key'; mode: BoardMode | null; index: number }
-  | { kind: 'restore-key'; mode: BoardMode | null | 'all'; index: number }
+  | { kind: 'restore-key'; mode: BoardMode | null; index: number }
   | { kind: 'test-key'; action: AppAction }
   | { kind: 'save-chord'; rule: ChordRule }
   | { kind: 'remove-chord'; id: string }
@@ -199,7 +199,7 @@ async function applyEntry(entry: Entry): Promise<boolean> {
         const alreadySilent = current && (current.keyClass === KEY_CLASS.DISABLE || sameBinding(current, factoryDefaults()[entry.index]))
         if (!alreadySilent && !(await saveBinding(entry.index, { keyClass: KEY_CLASS.DISABLE, keyValue: 0 }))) return false
       }
-      showToast('已改为不映射', 'info')
+      showToast('已设为无功能', 'info')
       return true
     }
     case 'restore-key': {
@@ -207,8 +207,8 @@ async function applyEntry(entry: Entry): Promise<boolean> {
       const alreadyFactory = current && sameBinding(current, factoryDefaults()[entry.index])
       await restoreFactoryKey(entry.index, entry.mode)
       if (alreadyFactory && board.connection) {
-        const message = entry.mode === 'all' ? '已恢复出厂设置' : '已移除所选范围的映射'
-        showToast(`“${keyName(entry.index)}”${message}`, 'info')
+        const scope = entry.mode ? `（${entry.mode}）` : ''
+        showToast(`“${keyName(entry.index)}”${scope}已恢复出厂功能`, 'info')
       }
       break
     }

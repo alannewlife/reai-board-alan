@@ -26,18 +26,17 @@ pub fn frontmost() -> bool { false }
 
 #[derive(Default)]
 pub struct EdgeProfile {
-    // No physical mode here: the other controls inherit only unscoped rules.
+    // Controls outside the browser shortcuts use the current dial position.
     shared: Engine,
     down: BTreeSet<u8>,
     used_action: bool,
-    solo_action: Option<Action>,
 }
 
 impl EdgeProfile {
     pub fn set_rules(&mut self, mut rules: Rules) -> Vec<Step> {
-        self.solo_action = rules.solo_action(ACTION, None).filter(|a| !a.is_fn_alone());
         let reserved = |key: u8| matches!(key, TAB | NEW | ACTION);
-        rules.keys.retain(|r| r.mode.is_none() && !reserved(r.index));
+        // Keep ACTION's configured solo action for presses without TAB.
+        rules.keys.retain(|r| !matches!(r.index, TAB | NEW));
         rules.chords.retain(|r| r.modes.is_none() && !reserved(r.trigger) && !r.held.iter().copied().any(reserved));
         self.shared.set_rules(rules)
     }
@@ -54,7 +53,12 @@ impl EdgeProfile {
     }
 
     pub fn feed(&mut self, input: Input) -> Vec<Step> {
-        let Input::Key { index, pressed } = input else { return Vec::new() };
+        let Input::Key { index, pressed } = input else {
+            if self.down.contains(&ACTION) {
+                self.used_action = true;
+            }
+            return self.shared.feed(input);
+        };
         if !matches!(index, TAB | NEW | ACTION) {
             return self.shared.feed(input);
         }
@@ -78,7 +82,8 @@ impl EdgeProfile {
             }
         } else {
             if self.down.remove(&index) && index == ACTION && !self.used_action {
-                if let Some(action @ (Action::Shortcut { .. } | Action::Media { .. })) = self.solo_action {
+                let solo = self.shared.solo_action(ACTION).filter(|action| !action.is_fn_alone());
+                if let Some(action @ (Action::Shortcut { .. } | Action::Media { .. })) = solo {
                     return vec![Step::Fire(action)];
                 }
             }
@@ -111,11 +116,12 @@ impl Profiles {
     }
 
     pub fn feed(&mut self, input: Input) -> Vec<Step> {
-        if self.in_edge && matches!(input, Input::Key { .. }) {
-            self.edge.feed(input)
-        } else {
-            self.physical.feed(input)
+        if matches!(input, Input::Key { .. }) {
+            return if self.in_edge { self.edge.feed(input) } else { self.physical.feed(input) };
         }
+        let edge = self.edge.feed(input.clone());
+        let physical = self.physical.feed(input);
+        if self.in_edge { edge } else { physical }
     }
 
     pub fn reset(&mut self) -> Vec<Step> {
@@ -185,5 +191,24 @@ mod tests {
         assert!(edge.feed(key(ACTION, false)).is_empty());
         assert_eq!(edge.feed(key(0, true)), [Step::Fire(Action::Shortcut { mods: 0, usage: 82 })]);
         assert_eq!(edge.feed(key(TAB, true)), [Step::Fire(NEXT)]);
+    }
+
+    #[test]
+    fn the_edge_navigation_keys_stay_fixed_while_other_actions_follow_the_dial() {
+        let mut profiles = Profiles::default();
+        profiles.set_rules(Rules::parse(r#"{"version":3,"keys":[
+            {"index":0,"mode":"YOLO","action":{"kind":"shortcut","mods":0,"usage":82}},
+            {"index":0,"mode":"CHAT","action":{"kind":"nothing"}},
+            {"index":7,"mode":"CHAT","action":{"kind":"shortcut","mods":0,"usage":44}}
+        ]}"#).unwrap());
+        profiles.feed(Input::Mode("YOLO".into()));
+        profiles.switch(true);
+        assert_eq!(profiles.feed(key(0, true)), [Step::Fire(Action::Shortcut { mods: 0, usage: 82 })]);
+        profiles.feed(key(0, false));
+        profiles.feed(Input::Mode("CHAT".into()));
+        assert!(profiles.feed(key(0, true)).is_empty());
+        assert_eq!(profiles.feed(key(TAB, true)), [Step::Fire(NEXT)]);
+        profiles.feed(key(ACTION, true));
+        assert_eq!(profiles.feed(key(ACTION, false)), [Step::Fire(Action::Shortcut { mods: 0, usage: 44 })]);
     }
 }

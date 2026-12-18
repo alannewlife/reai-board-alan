@@ -2,10 +2,12 @@ import type { BoardMode } from '../device/types'
 import { computed, reactive } from 'vue'
 import { loadRules, saveRules } from '../device/ruleStore'
 import {
+  CHORD_MODES,
   KEY_DEFS,
   appActionFor,
   appMustPress,
   canHold,
+  canScopeKey,
   canTrigger,
   describeKey,
   describeTrigger,
@@ -115,9 +117,28 @@ export const liveChord = computed(() => {
 
 // ----- keys the app presses -----------------------------------------------------
 
-export function keyRuleFor(index: number, mode = board.mode): KeyRule | undefined {
+function keyRuleInMode(index: number, mode?: BoardMode): KeyRule | undefined {
   return appKeys.all.find(rule => rule.index === index && rule.mode === mode)
-    ?? appKeys.all.find(rule => rule.index === index && !rule.mode)
+}
+
+function sameAction(a: AppAction | undefined, b: AppAction | undefined): boolean {
+  if (a?.kind !== b?.kind) return false
+  if (a?.kind === 'shortcut' && b?.kind === 'shortcut') return a.mods === b.mods && a.usage === b.usage
+  if (a?.kind === 'media' && b?.kind === 'media') return a.usage === b.usage
+  return true
+}
+
+export function hasDifferentKeyActions(index: number): boolean {
+  if (!canScopeKey(index)) return false
+  const first = keyRuleInMode(index, CHORD_MODES[0])?.action
+  return CHORD_MODES.some(mode => !sameAction(first, keyRuleInMode(index, mode)?.action))
+}
+
+export function keyRuleFor(index: number, mode = board.mode): KeyRule | undefined {
+  if (!canScopeKey(index)) return keyRuleInMode(index)
+  if (mode) return keyRuleInMode(index, mode)
+  // An unknown position can only use an action set identically in every position.
+  if (!hasDifferentKeyActions(index)) return keyRuleInMode(index, CHORD_MODES[0])
 }
 
 export function keysFor(mode: BoardMode | null): KeyRule[] {
@@ -128,13 +149,17 @@ export function isBound(index: number): boolean {
   return describeKey(index, board.bindings[index], keysFor(board.mode)).bound
 }
 
-// A shared mapping remains the fallback. Scoped fn bindings temporarily
-// suppress incompatible chords in the engine without deleting other scopes.
+function modesToEdit(index: number, mode: BoardMode | null): (BoardMode | undefined)[] {
+  if (!canScopeKey(index)) return [undefined]
+  return mode ? [mode] : CHORD_MODES
+}
+
 export async function saveAppKey(index: number, action: AppAction, mode: BoardMode | null): Promise<void> {
-  const rule: KeyRule = { index, action, mode: mode ?? undefined }
-  const at = appKeys.all.findIndex(other => other.index === index && other.mode === rule.mode)
-  if (at === -1) appKeys.all.push(rule)
-  else appKeys.all[at] = rule
+  const modes = modesToEdit(index, mode)
+  appKeys.all = [
+    ...appKeys.all.filter(rule => rule.index !== index || !modes.includes(rule.mode)),
+    ...modes.map(mode => ({ index, action, mode })),
+  ]
   persist()
   await giveKeyboardTheFactoryCode(index)
 }
@@ -150,8 +175,9 @@ export function removeAppKey(index: number) {
  * Removes mappings for one key in the requested scope and restores its
  * factory code on the keyboard when it is available.
  */
-export async function restoreFactoryKey(index: number, mode: BoardMode | null | 'all'): Promise<void> {
-  appKeys.all = appKeys.all.filter(rule => rule.index !== index || (mode !== 'all' && rule.mode !== (mode ?? undefined)))
+export async function restoreFactoryKey(index: number, mode: BoardMode | null): Promise<void> {
+  const modes = modesToEdit(index, mode)
+  appKeys.all = appKeys.all.filter(rule => rule.index !== index || !modes.includes(rule.mode))
   persist()
   await giveKeyboardTheFactoryCode(index)
 }
@@ -175,10 +201,12 @@ export function adoptKeyboardBindings(): void {
   let adopted = false
   for (const key of KEY_DEFS) {
     const index = key.index
-    if (appKeys.all.some(rule => rule.index === index) || !appMustPress(index)) continue
-    const action = appActionFor(board.bindings[index])
+    if (!appMustPress(index) || appKeys.pending.includes(index) || appKeys.all.some(rule => rule.index === index)) continue
+    const binding = board.bindings[index]
+    if (!binding || sameBinding(binding, factoryDefaults()[index])) continue
+    const action = appActionFor(binding)
     if (action === null) continue
-    appKeys.all.push({ index, action })
+    appKeys.all.push(...modesToEdit(index, null).map(mode => ({ index, action, mode })))
     rememberPending(index)
     adopted = true
     logInfo(`“${key.name}”在键盘上存的是别的绑定，已改为由应用执行同样的动作`)

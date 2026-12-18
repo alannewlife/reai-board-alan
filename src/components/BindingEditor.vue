@@ -18,7 +18,9 @@ import {
   appSeesKey,
   canAppPress,
   canHold,
+  canScopeKey,
   describeKey,
+  factoryDefaults,
   isFactoryKey,
   makeShortcut,
   mediaAction,
@@ -31,7 +33,7 @@ import {
 } from '../device/protocol'
 import { board } from '../stores/board'
 import { closeEditor, editorEntry } from '../stores/editor'
-import { appKeys, chords, keyRuleFor, keysFor } from '../stores/rules'
+import { appKeys, chords, hasDifferentKeyActions, keyRuleFor, keysFor } from '../stores/rules'
 
 type Tab = 'shortcut' | 'media' | 'selection'
 
@@ -47,22 +49,22 @@ const props = defineProps<{ index: number }>()
 const keyDef = computed(() => KEY_DEFS[props.index])
 const saving = ref(false)
 const scope = ref<BoardMode | null>(null)
-const scoped = computed(() => byApp.value && props.index < 9)
-const exact = computed(() => appKeys.all.find(rule => rule.index === props.index && (rule.mode ?? null) === scope.value))
-const overrides = computed(() => appKeys.all.filter(rule => rule.index === props.index && rule.mode).map(rule => rule.mode))
-watch(() => props.index, index => { scope.value = index < 9 ? board.mode : null }, { immediate: true })
+const scoped = computed(() => canScopeKey(props.index))
+const editingAllModes = computed(() => scoped.value && scope.value === null)
+const mixedModes = computed(() => editingAllModes.value && hasDifferentKeyActions(props.index))
+const selectedKeys = computed(() => keysFor(scope.value))
+watch(() => props.index, index => { scope.value = canScopeKey(index) ? board.mode : null }, { immediate: true })
 let active = true
 onBeforeUnmount(() => { active = false })
 
-/** What the key does now: by a rule the app presses, or by what is on the keyboard. */
-const current = computed(() =>
-  keyDef.value ? describeKey(keyDef.value.index, board.bindings[keyDef.value.index], keysFor(scope.value)) : null,
-)
+const binding = computed(() => board.bindings[props.index] ?? (scoped.value ? factoryDefaults()[props.index] : undefined))
+const current = computed(() => mixedModes.value ? null : describeKey(props.index, binding.value, selectedKeys.value))
 const currentState = computed(() => {
-  const binding = current.value
-  if (!binding || binding.title === '—') return '尚未读取'
-  if (!binding.bound) return '无功能'
-  return isFactoryKey(props.index, board.bindings[props.index], keysFor(scope.value)) ? '出厂功能' : '自定义功能'
+  if (mixedModes.value) return '各档设置不同'
+  const info = current.value
+  if (!info || info.title === '—') return '尚未读取'
+  if (!info.bound) return '无功能'
+  return isFactoryKey(props.index, binding.value, selectedKeys.value) ? '出厂功能' : '自定义功能'
 })
 
 /** Whether a chord holds this key down while its trigger is pressed. */
@@ -111,10 +113,12 @@ function seedFromAction(action: AppAction) {
 watch(
   [() => props.index, scope],
   ([index]) => {
+    draft.tab = 'shortcut'
     draft.mods = 0
     draft.usage = null
     draft.holdSelection = false
     draft.mediaValue = null
+    if (mixedModes.value) return
     const rule = keyRuleFor(index, scope.value)
     if (rule) {
       seedFromAction(rule.action)
@@ -194,14 +198,15 @@ const UNSEEN_BY_SAVING =
   '这样保存后本应用就看不到这个键了：首页上按它不会亮，组合键里也用不了。想让本应用看得到它，只能保持出厂设置。'
 
 /** Whether the key is as it left the factory, so that there is nothing to put back. */
-const isFactory = computed(() => keyDef.value !== null && isFactoryKey(keyDef.value.index, board.bindings[keyDef.value.index], appKeys.all))
-const canRemoveScope = computed(() => !!exact.value && (scope.value !== null || overrides.value.length > 0))
+const hasSelectedMapping = computed(() => editingAllModes.value
+  ? appKeys.all.some(rule => rule.index === props.index)
+  : keyRuleFor(props.index, scope.value) !== undefined)
 
 /** "恢复出厂" is only waiting for the keyboard then; nothing more to ask for. */
 const restorePending = computed(() => keyDef.value !== null && appKeys.pending.includes(keyDef.value.index))
-const canRestoreFactory = computed(() => restorePending.value
-  ? appKeys.all.some(rule => rule.index === props.index)
-  : !isFactory.value)
+const canRestoreFactory = computed(() => hasSelectedMapping.value || (
+  !restorePending.value && !isFactoryKey(props.index, binding.value, [])
+))
 
 /** True while the draft is the system media key matching a stored private ReAI code. */
 const offersEquivalent = computed(() => {
@@ -255,8 +260,8 @@ function disable() {
   void commit({ kind: 'disable-key', mode: scope.value, index: props.index })
 }
 
-function restoreKey(mode: BoardMode | null | 'all') {
-  void commit({ kind: 'restore-key', mode, index: props.index })
+function restoreKey() {
+  void commit({ kind: 'restore-key', mode: scope.value, index: props.index })
 }
 
 function tryIt() {
@@ -313,39 +318,25 @@ function tryIt() {
           offersEquivalent ? '已选好对应的系统媒体键，点“保存”就换过来。' : '重新选一个并保存，就会替换它。'
         }}
       </p>
-      <p v-else-if="unseenNow" class="sheet-notice">
+      <p v-else-if="current && unseenNow" class="sheet-notice">
         本应用现在看不到这个键：它被改成了“{{ current?.title }}”，不是出厂设置。首页上按它不会亮，组合键里也用不了。{{
           keyboardOnly ? '点“恢复出厂”，它就回来了。' : '重新保存一次这个键，或点“恢复出厂”，它就回来了。'
         }}
       </p>
 
       <ModeScope v-if="scoped" :modes="scope ? [scope] : null" @pick="scope = $event" />
-      <p v-if="scoped && !scope && overrides.length" class="sheet-hint">已有单独映射的 {{ overrides.join('、') }} 档优先使用各自的设置。</p>
+      <p v-if="editingAllModes" class="sheet-hint">保存、设为无功能和恢复出厂都会同时应用到三个档位。</p>
       <div class="binding-context">
         <p>
           当前功能 <strong>{{ currentState }}</strong><template v-if="current?.bound"> · {{ current.title }}</template>
-          <small v-if="scope && !exact && keyRuleFor(props.index, scope)">（沿用所有档位的设置）</small>
         </p>
-        <button
-          v-if="canRemoveScope"
-          class="inline-link"
-          :disabled="board.busy || saving"
-          type="button"
-          :title="scope ? '移除本档的单独设置，回到所有档位的设置' : '移除所有档位的默认设置，保留各档的单独设置'"
-          @click="restoreKey(scope)"
-        >
-          {{ scope ? '沿用所有档位的设置' : '清除所有档位的默认设置' }}
-        </button>
         <details class="mapping-help">
           <summary>工作原理</summary>
           <p v-if="keyboardOnly" class="sheet-hint">CHAT 档只能由键盘自身发送，无法使用 fn。</p>
           <p v-else class="sheet-hint">由本应用在电脑上按出来（{{ whyApp }}）。键盘上的这个键保持出厂设置。</p>
           <p v-if="followsTheKey" class="sheet-hint">电脑上的键跟随实体按键一起按下和松开。</p>
-          <template v-if="scoped">
-            <p class="sheet-hint">设为无功能：单按这个键时不触发动作。选中单独档位时，只影响这一档。</p>
-            <p class="sheet-hint">沿用所有档位的设置：清除这一档的单独设置。「所有档位」也没设置时，用出厂功能。</p>
-          </template>
-          <p class="sheet-hint">恢复出厂：清除这个键在所有档位的自定义设置。</p>
+          <p class="sheet-hint">设为无功能：单按这个键时不触发动作。</p>
+          <p class="sheet-hint">恢复出厂：把所选档位改回键盘原本的功能。</p>
         </details>
       </div>
       <p v-if="byApp && board.access === false" class="sheet-notice">
@@ -401,7 +392,7 @@ function tryIt() {
       class="sheet-link"
       :disabled="board.busy || saving"
       type="button"
-      :title="scope ? '在本档单按这个键时不执行动作' : '默认单按时不执行动作，各档的单独设置优先'"
+      :title="editingAllModes ? '三个档位单按这个键时都不执行动作' : '在所选范围单按这个键时不执行动作'"
       @click="disable"
     >
       设为无功能
@@ -410,8 +401,8 @@ function tryIt() {
       class="sheet-link"
       :disabled="board.busy || saving || !canRestoreFactory"
       type="button"
-      :title="restorePending && !canRestoreFactory ? '连上键盘后自动改回' : '清除这个键在所有档位的映射'"
-      @click="restoreKey('all')"
+      :title="restorePending && !canRestoreFactory ? '连上键盘后自动改回' : (editingAllModes ? '三个档位都恢复出厂功能' : '将这个键恢复出厂功能')"
+      @click="restoreKey"
     >
       恢复出厂
     </button>

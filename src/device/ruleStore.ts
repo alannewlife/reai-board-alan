@@ -13,6 +13,7 @@ import {
   KEY_CLASS,
   canAppPress,
   canHold,
+  canScopeKey,
   canTrigger,
   mediaAction,
   shortcutAction,
@@ -23,7 +24,7 @@ import {
 } from './protocol'
 
 const BROWSER_KEY = 'reai-board-alan:chords'
-const FORMAT_VERSION = 2
+const FORMAT_VERSION = 3
 
 interface Stored {
   version?: unknown
@@ -125,11 +126,18 @@ export async function loadRules(): Promise<RuleSet> {
     const chords = (Array.isArray(stored.chords) ? stored.chords : [])
       .map(validChord)
       .filter((rule): rule is ChordRule => rule !== null)
-    const keys = (Array.isArray(stored.keys) ? stored.keys : [])
+    const savedKeys = (Array.isArray(stored.keys) ? stored.keys : [])
       .map(validKeyRule)
       .filter((rule): rule is KeyRule => rule !== null)
+    const keys = savedKeys.flatMap((rule) => {
+      if (!canScopeKey(rule.index) || rule.mode !== undefined) return [rule]
+      if (stored.version === FORMAT_VERSION) return []
+      // An old unscoped rule only applied where that key had no override.
+      return CHORD_MODES.filter(mode => !savedKeys.some(other => other.index === rule.index && other.mode === mode))
+        .map(mode => ({ ...rule, mode }))
+    })
     const pending = (Array.isArray(stored.pending) ? stored.pending : []).filter(
-      (index): index is number => isWhole(index, 0, 11) && canAppPress(index),
+      (index): index is number => isWhole(index, 0, 11),
     )
     return { chords, keys, pending, outdated: stored.version !== FORMAT_VERSION }
   } catch {

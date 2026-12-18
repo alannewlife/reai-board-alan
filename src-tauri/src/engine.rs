@@ -136,6 +136,10 @@ impl Engine {
         self.down.iter().any(|key| holdable(*key))
     }
 
+    pub fn solo_action(&self, index: u8) -> Option<Action> {
+        self.rules.solo_action(index, self.mode.as_deref())
+    }
+
     fn key_down(&mut self, index: u8) -> Vec<Step> {
         // The keyboard reports changes, so a key that is down cannot go down
         // again; should one arrive anyway, it is not a new press.
@@ -161,10 +165,10 @@ impl Engine {
         // No chord (yet). A key that takes part in one may still become part
         // of one while it is down, so its own action waits for its release.
         // A selection key must already be active before a chord's first turn.
-        if self.rules.is_held_in_a_chord(index, self.mode.as_deref()) && self.rules.solo_action(index, self.mode.as_deref()) != Some(Action::HoldSelection) {
+        if self.rules.is_held_in_a_chord(index, self.mode.as_deref()) && self.solo_action(index) != Some(Action::HoldSelection) {
             return Vec::new();
         }
-        match self.rules.solo_action(index, self.mode.as_deref()) {
+        match self.solo_action(index) {
             Some(action) => {
                 self.spent.insert(index);
                 self.act(index, action)
@@ -239,7 +243,7 @@ impl Engine {
         }
         // Let go without a chord having taken it: that was a press of this
         // key on its own, however long it was held.
-        self.rules.solo_action(index, self.mode.as_deref()).map_or_else(Vec::new, |action| self.dispatch(action, None))
+        self.solo_action(index).map_or_else(Vec::new, |action| self.dispatch(action, None))
     }
 
     /// The one chord whose trigger is `trigger` and whose keys are all down,

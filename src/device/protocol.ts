@@ -583,6 +583,11 @@ export interface KeyRule {
   action: AppAction
 }
 
+/** The keys and the knob can have separate settings for each dial position. */
+export function canScopeKey(index: number): boolean {
+  return index >= 0 && index <= 8
+}
+
 /** Keys that are ever pressed as far as the app can see: 0–10. */
 export function canAppPress(index: number): boolean {
   return index >= 0 && index <= 10

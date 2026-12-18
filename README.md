@@ -12,7 +12,9 @@ ReAI Board Alan Edition 是为 **ReAI Vibe Board** 制作的独立 macOS 配套�
 
 ## 界面预览
 
-[下载演示视频（MP4，3 分 45 秒，7.6 MB）](https://github.com/alannewlife/reai-board-alan/releases/download/demo-video/reai-board-alan-demo.mp4)
+**演示视频 · 3 分 45 秒**
+
+https://github.com/user-attachments/assets/ba7ea911-7469-4e42-a31e-85594c80304d
 
 **浅色界面**
 

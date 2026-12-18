@@ -1,17 +1,27 @@
-# ReAI Board · Alan Edition
+<h1 align="center"><img src="docs/assets/alan-edition.png" alt="ReAI Board Alan Edition" width="480"></h1>
 
-ReAI Vibe Board 的 Mac 配套应用：改键位、把板载麦克风变成系统麦克风。
-Tauri 2 + Vue 3，设备部分直接用 `reai-board-sdk`。
+<p align="center">为 ReAI Vibe Board 制作的独立 macOS 配套应用，由 Alan 开发。</p>
 
-> 这台电脑上还装着官方的 ReAI Board Light（`/Applications/ReAI Board Light.app`，0.4.1）。
-> 此定制版名为 ReAI Board，标题旁有 Alan Edition 红标。Bundle ID 为 `com.reai.board-alan`，与同名官方应用不同，
-> 两个可以同时装着。开发模式下，菜单栏里这个版本的名字带“（开发版）”。
-项目仓库和文件夹名为 `reai-board-alan`。
+用它可以改键、设置组合键，也可以把键盘的板载麦克风用作 macOS 系统麦克风。
+界面基于 Tauri 2 和 Vue 3，设备通信使用 [ReAI 官方 SDK](https://github.com/ReAI-com/reai-board-sdk)。
+
+## 获取源码和官方 SDK
+
+在同一个父目录下克隆两个仓库。Cargo 通过相对路径加载同级的 `reai-board-sdk`，直接使用官方源码，无需修改 SDK。
+
+```sh
+git clone https://github.com/alannewlife/reai-board-alan.git
+git clone --branch main https://github.com/ReAI-com/reai-board-sdk.git
+cd reai-board-alan
+pnpm install --frozen-lockfile
+```
+
+如果应用仓库已经在本地，只需在它的上一级目录执行第二条 `git clone`。SDK 使用 `main` 分支，其中包含固件 1.75 的蓝牙重连修复。
 
 ## 运行
 
-Rust 工具链装在项目的 `.toolchain/` 里，不碰系统，也不改 shell 配置。
-每个新终端先执行一次：
+连接硬件运行需要 Xcode Command Line Tools、Rust 1.87 或更新版本、Node.js、pnpm 和 CMake。可参考 [Tauri 的 macOS 环境说明](https://v2.tauri.app/start/prerequisites/)。
+如果使用项目内的 `.toolchain/`，每个新终端先加载它的环境：
 
 ```sh
 source scripts/env.sh
@@ -43,7 +53,7 @@ pnpm tauri icon src-tauri/icons/icon.png   # 换图标后才需要，生成各�
 pnpm tauri build
 ```
 
-产物在 `src-tauri/target/release/bundle/macos/ReAI Board.app`。
+产物在 `src-tauri/target/release/bundle/macos/ReAI Board Alan Edition.app`。
 
 打包会直接替换这份产物。Alan 正开着的时候不要打包：先从菜单栏图标退出它，打完再打开。
 不然开着的那个窗口会变成空白（12 月 17 日试过一次：主程序还在，网页部分被系统终止了）。
@@ -64,7 +74,7 @@ macOS 把授权记在“程序的签名身份”上。两个版本都用钥匙�
 `Apple Development` 证书签名，身份是“应用标识 + 证书”，重新编译、重新打包都不变，
 所以**每项授权一次就够**。没有证书时系统只会认某一次编译出来的文件，每编译一次就得重新授权。
 
-- 正式包：`src-tauri/tauri.conf.json` 里的 `bundle.macOS.signingIdentity`。
+- 正式包：使用 `src-tauri/tauri.conf.json` 里的 `bundle.macOS.signingIdentity`。在其他 Mac 上打包时，把它换成本机的签名身份。
 - 开发版：`cargo run` 先经过 `scripts/sign-dev-app.sh`（由 `src-tauri/.cargo/config.toml` 指定），
   签完再启动。脚本自动找钥匙串里第一张 `Apple Development` 或 `Developer ID Application` 证书，
   也可以用环境变量 `REAI_CODESIGN_ID` 指定。找不到就不签，照常启动。
@@ -207,8 +217,6 @@ macOS 把授权记在“程序的签名身份”上。两个版本都用钥匙�
   不参与任何组合的键一按下去就触发，并在按住期间一直按着。
 - **写键位很保守。** 先读键盘上的最新配置，只改那一个键，写完再读回来核对。
 
-## 依赖
+## 开源许可
 
-- SDK 用的是本地克隆的 `../reai-board-sdk`（`main` 分支），不是 crates.io 的 0.3.5。
-  0.3.5 对固件 1.75 有一个蓝牙重连的问题，`main` 上已修。
-- 构建虚拟麦克风驱动需要 `cmake`。
+本项目的应用源码采用 [MIT License](LICENSE)。作为独立依赖使用的 ReAI 官方 SDK 保留自己的 [MIT 许可和 ReAI Team 版权声明](https://github.com/ReAI-com/reai-board-sdk/blob/main/LICENSE)。

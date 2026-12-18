@@ -41,9 +41,9 @@ fn label() -> String {
     // An installed ReAI Board Light may be in the menu bar at the same time;
     // mark this build so the two are told apart while it is under development.
     if cfg!(debug_assertions) {
-        "ReAI Board（开发版）".to_string()
+        "ReAI Board Alan Edition（开发版）".to_string()
     } else {
-        "ReAI Board".to_string()
+        "ReAI Board Alan Edition".to_string()
     }
 }
 

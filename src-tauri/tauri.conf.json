@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "ReAI Board",
+  "productName": "ReAI Board Alan Edition",
   "version": "0.1.0",
   "identifier": "com.reai.board-alan",
   "build": {
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "ReAI Board",
+        "title": "ReAI Board Alan Edition",
         "width": 1000,
         "height": 440,
         "minWidth": 880,

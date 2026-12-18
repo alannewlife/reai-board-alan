@@ -2,6 +2,7 @@
 name = "reai-board-alan"
 version = "0.1.0"
 description = "Companion app for the ReAI Vibe Board"
+license = "MIT"
 edition = "2021"
 # The board SDK needs 1.87 for `usize::is_multiple_of`.
 rust-version = "1.87"

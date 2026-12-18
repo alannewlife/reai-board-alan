@@ -14,12 +14,12 @@ const about = ref<HTMLDialogElement | null>(null)
     </span>
     <div class="actions">
       <ThemeToggle />
-      <button class="bar-btn" aria-label="关于 ReAI Board" title="关于 ReAI Board" type="button" @click="about?.showModal()">
+      <button class="bar-btn" aria-label="关于 ReAI Board Alan Edition" title="关于 ReAI Board Alan Edition" type="button" @click="about?.showModal()">
         <Icon name="help" :size="20" />
       </button>
     </div>
   </header>
-  <dialog ref="about" aria-label="关于 ReAI Board" @click.self="about?.close()">
+  <dialog ref="about" aria-label="关于 ReAI Board Alan Edition" @click.self="about?.close()">
     <section>
       <h2>ReAI Board</h2>
       <span class="edition">Alan Edition</span>

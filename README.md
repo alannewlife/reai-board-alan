@@ -12,10 +12,6 @@ ReAI Board Alan Edition 是为 **ReAI Vibe Board** 制作的独立 macOS 配套�
 
 ## 界面预览
 
-**演示视频 · 3 分 45 秒**
-
-https://github.com/user-attachments/assets/ba7ea911-7469-4e42-a31e-85594c80304d
-
 **浅色界面**
 
 ![浅色界面的键位和旋钮面板](docs/assets/preview-light.png)
@@ -27,9 +23,9 @@ https://github.com/user-attachments/assets/ba7ea911-7469-4e42-a31e-85594c80304d
 
 </details>
 
-**按键设置**
+**演示视频 · 3 分 45 秒**
 
-<img src="docs/assets/preview-key-settings.png" width="720" alt="Esc 键设置窗口，选中 CHAT 档，把 Esc 映射为退格">
+https://github.com/user-attachments/assets/ba7ea911-7469-4e42-a31e-85594c80304d
 
 ## 从源码运行
 

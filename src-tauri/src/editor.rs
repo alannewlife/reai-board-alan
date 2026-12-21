@@ -157,8 +157,27 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
     }
 }
 
-fn restore_main_focus(app: &tauri::AppHandle) {
+/// Puts the editor away without a close event, for the shortcut that puts the
+/// main window away too: hidden, as closing it leaves it, and the page told.
+pub fn put_away(app: &tauri::AppHandle) {
+    let Some(window) = app.get_webview_window(WINDOW) else { return };
+    if !window.is_visible().unwrap_or(false) {
+        return;
+    }
+    if let Err(error) = window.hide() {
+        log::error!("could not hide configuration window: {error}");
+        return;
+    }
+    tell_the_main_window(app);
+}
+
+/// The main window is told the editor is gone, so it lets go of the edit.
+fn tell_the_main_window(app: &tauri::AppHandle) {
     let _ = app.emit_to(MAIN_WINDOW, "configuration-closed", ());
+}
+
+fn restore_main_focus(app: &tauri::AppHandle) {
+    tell_the_main_window(app);
     if let Some(main) = app.get_webview_window(MAIN_WINDOW) {
         let _ = main.set_focus();
     }

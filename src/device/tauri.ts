@@ -1,5 +1,6 @@
 /** Talks to the real keyboard through the Tauri backend. */
 
+import { getVersion } from '@tauri-apps/api/app'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import type { KeyBinding } from './protocol'
@@ -75,6 +76,11 @@ export function createTauriBridge(): DeviceBridge {
 /** The Tauri backend's `quit_app` command (tray menu "退出"). */
 export function quitApp(): Promise<void> {
   return invoke('quit_app')
+}
+
+/** The version the app bundle carries — what Finder says of it too. */
+export function appVersion(): Promise<string> {
+  return getVersion()
 }
 
 export { isTauri }

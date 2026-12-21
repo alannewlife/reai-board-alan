@@ -2,8 +2,13 @@
 import { ref } from 'vue'
 import Icon from './Icon.vue'
 import ThemeToggle from './ThemeToggle.vue'
+import { appVersion, isTauri } from '../device/tauri'
 
 const about = ref<HTMLDialogElement | null>(null)
+// The version in package.json until the app has said its own.
+const version = ref(__PACKAGED_VERSION__)
+if (isTauri()) appVersion().then((own) => { version.value = own }, () => {})
+const builtAt = __BUILT_AT__
 </script>
 
 <template>
@@ -24,6 +29,7 @@ const about = ref<HTMLDialogElement | null>(null)
       <h2>ReAI Board</h2>
       <span class="edition">Alan Edition</span>
       <p>Designed by Alan</p>
+      <p class="build">版本 {{ version }} · 构建于 {{ builtAt }}</p>
       <button class="btn" type="button" @click="about?.close()">关闭</button>
     </section>
   </dialog>
@@ -86,6 +92,8 @@ dialog::backdrop { background: var(--overlay); }
 section { text-align: center; padding: 28px 56px; }
 h2 { margin-bottom: 6px; font-size: 21px; font-weight: 600; }
 p { margin: 16px 0 20px; font-size: 13px; color: var(--text-2); }
+/* Under "Designed by Alan": which build this is. */
+p.build { margin: -10px 0 20px; font-size: 12px; }
 
 .actions {
   display: flex;

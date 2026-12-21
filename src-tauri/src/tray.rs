@@ -6,15 +6,16 @@ use tauri::{
     image::Image,
     menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Manager, Runtime, Window,
+    AppHandle, Manager, Runtime, WebviewWindow, Window,
 };
 
 const STATUS: &str = "status";
 const OPEN: &str = "open";
 const QUIT: &str = "quit";
 
-/// The keys that bring the window back from anywhere, the way Tauri writes
-/// them: shown in the menu here, registered with the system in lib.rs.
+/// The keys that bring the window back from anywhere — and put it away again
+/// while it is in front — the way Tauri writes them: shown in the menu here,
+/// registered with the system in lib.rs.
 pub const OPEN_SHORTCUT: &str = "Ctrl+Alt+Cmd+A";
 /// The same keys as a person reads them.
 pub const OPEN_SHORTCUT_TEXT: &str = "⌃⌥⌘A";
@@ -68,7 +69,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         // Under this name macOS remembers where the icon was dragged to, and
         // the user can set it to "always show" in Control Center settings.
         .autosave_name(format!("{}.menubar", app.config().identifier))
-        .tooltip(format!("{}（{} 打开窗口）", label(), OPEN_SHORTCUT_TEXT))
+        .tooltip(format!("{}（{} 开关窗口）", label(), OPEN_SHORTCUT_TEXT))
         .icon_templated(Image::new(&rgba, 44, 44))
         .menu(&menu)
         // Left click opens the window; status, open and quit are on right click.
@@ -99,6 +100,9 @@ pub fn set_status(app: &AppHandle, text: &str) {
 }
 
 pub fn show_main_window(app: &AppHandle) {
+    // Before Alan takes the keyboard: the app to hand it back to when the window is put away.
+    #[cfg(target_os = "macos")]
+    note_who_is_in_front(app);
     if let Some(window) = app.get_webview_window(crate::editor::WINDOW) {
         if window.is_visible().unwrap_or(false) {
             let _ = window.set_focus();
@@ -114,6 +118,82 @@ pub fn show_main_window(app: &AppHandle) {
         let _ = window.set_focus();
     }
 }
+
+/// The shortcut's work: what it brought forward, it puts away while that is
+/// still what is in front; every other time it brings the window forward. So
+/// the keys open the panel and close it again, while a window that is merely
+/// on screen behind other apps is still brought forward, not put away.
+pub fn toggle_main_window(app: &AppHandle) {
+    let editor = app.get_webview_window(crate::editor::WINDOW);
+    let main = app.get_webview_window(crate::MAIN_WINDOW);
+    if !in_front(&main) && !in_front(&editor) {
+        show_main_window(app);
+        return;
+    }
+    // The editor goes first, the way closing it puts it away: hidden, and the
+    // page told — then the window behind it.
+    crate::editor::put_away(app);
+    if let Some(main) = &main {
+        let _ = main.hide();
+    }
+    give_the_keyboard_back(app);
+}
+
+/// On screen, and with the keyboard in it.
+fn in_front(window: &Option<WebviewWindow>) -> bool {
+    window.as_ref().is_some_and(|window| window.is_visible().unwrap_or(false) && window.is_focused().unwrap_or(false))
+}
+
+/// The app in front now, unless it is Alan: the one to hand the keyboard back
+/// to when the window is put away.
+#[cfg(target_os = "macos")]
+fn note_who_is_in_front(app: &AppHandle) {
+    use objc2_app_kit::NSWorkspace;
+
+    let ours = std::process::id() as i32;
+    let front = NSWorkspace::sharedWorkspace()
+        .frontmostApplication()
+        .filter(|front| front.processIdentifier() != ours)
+        .and_then(|front| front.bundleIdentifier().map(|id| id.to_string()));
+    if let Some(front) = front {
+        if let Ok(service) = app.state::<crate::AppState>().service() {
+            service.runner().was_in(front);
+        }
+    }
+}
+
+/// Hands the keyboard over once nothing of ours is on screen. A window put
+/// away leaves Alan the active app with no window to type in — macOS does not
+/// choose another by itself — so the app the person was in before is asked to
+/// take over, as it is right after ⌘Tab.
+#[cfg(target_os = "macos")]
+fn give_the_keyboard_back(app: &AppHandle) {
+    use objc2_app_kit::{NSApplicationActivationOptions, NSRunningApplication};
+    use objc2_foundation::NSString;
+
+    let on_screen = [crate::MAIN_WINDOW, crate::editor::WINDOW]
+        .iter()
+        .filter_map(|label| app.get_webview_window(label))
+        .any(|window| window.is_visible().unwrap_or(false));
+    if on_screen {
+        return;
+    }
+    let before = app
+        .state::<crate::AppState>()
+        .service()
+        .ok()
+        .and_then(|service| service.runner().before_alan());
+    let Some(before) = before else { return };
+    let open = NSRunningApplication::runningApplicationsWithBundleIdentifier(&NSString::from_str(&before));
+    // An app that is open twice (two copies, or two bundles with one name) is still one to go back to.
+    if let Some(from) = open.firstObject() {
+        // Alan is the active app, so the system takes this as its handing the keyboard over.
+        from.activateWithOptions(NSApplicationActivationOptions::empty());
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn give_the_keyboard_back(_: &AppHandle) {}
 
 /// The window comes back on the desktop the person is on right now, and over
 /// a full-screen app. With several desktops in use, a window that stays on the
@@ -147,6 +227,7 @@ pub fn hide_instead_of_closing(window: &Window, event: &tauri::WindowEvent) {
             }
         }
         let _ = window.hide();
+        give_the_keyboard_back(window.app_handle());
     }
 }
 

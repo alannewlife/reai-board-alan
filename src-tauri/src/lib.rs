@@ -421,15 +421,15 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             tray::show_main_window(app);
         }))
-        // From anywhere, the keys in tray.rs bring the window back: there is
-        // no Dock icon to click.
+        // From anywhere, the keys in tray.rs bring the window back — and put
+        // it away again: there is no Dock icon to click.
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, _shortcut, event| {
                     if event.state() == ShortcutState::Pressed {
                         // After the key event has been dealt with, not from inside it.
                         let handle = app.clone();
-                        let _ = app.run_on_main_thread(move || tray::show_main_window(&handle));
+                        let _ = app.run_on_main_thread(move || tray::toggle_main_window(&handle));
                     }
                 })
                 .build(),
@@ -509,7 +509,7 @@ pub fn run() {
             // Another program may own the keys already. Then the app runs all
             // the same, and the window says how to open it instead.
             match app.global_shortcut().register(tray::OPEN_SHORTCUT) {
-                Ok(()) => log::info!("shortcut {} opens the window from anywhere", tray::OPEN_SHORTCUT_TEXT),
+                Ok(()) => log::info!("shortcut {} opens the window from anywhere, and closes it", tray::OPEN_SHORTCUT_TEXT),
                 Err(error) => {
                     log::warn!("cannot register the shortcut {}: {error}", tray::OPEN_SHORTCUT_TEXT);
                     let _ = app.emit(

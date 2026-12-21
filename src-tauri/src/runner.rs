@@ -248,6 +248,13 @@ impl Runner {
         self.before_alan.lock().unwrap().clone()
     }
 
+    /// Takes `bundle_id` as the app the person was in before Alan. Noted as
+    /// the window is brought forward, before Alan has the keyboard: the poll
+    /// may have seen nothing else yet, right after launch.
+    pub fn was_in(&self, bundle_id: String) {
+        *self.before_alan.lock().unwrap() = Some(bundle_id);
+    }
+
     /// Presses an action now, whatever the keyboard is doing. For the window's
     /// "试一下".
     pub async fn press_now(&self, action: Action) -> Result<(), String> {

@@ -47,6 +47,8 @@
   --mode-yolo-text: #b3261d;
   --mode-chat-text: #1d5bc4;
   --mode-plan-text: #146624;
+  /* What an application profile sets itself, named on a surface. */
+  --own-text: #1d6fd1;
 }
 
 :root[data-theme='dark'] {
@@ -87,6 +89,7 @@
   --mode-yolo-text: #f0847d;
   --mode-chat-text: #8fb8fa;
   --mode-plan-text: #8ae18f;
+  --own-text: #8fc2ff;
 }
 
 /*
@@ -117,6 +120,13 @@
   --board-led: #fbfbfa;
   /* The same light on a key that was changed from how it left the factory. */
   --board-led-changed: #ffb43a;
+  /*
+   * A light of another color for a key an application profile sets itself,
+   * as against what it takes from the default rules; `-text` is that on a
+   * surface of the window. Blue: neither the white of the factory nor the
+   * amber of a change, and not the red, blue-ish and green of the dial.
+   */
+  --board-led-own: #6cb8ff;
   --cap-face: #1a1a1a;
   --cap-face-hover: #222222;
   --cap-face-down: #2e2e2e;
@@ -210,6 +220,99 @@
   --mode-dim: var(--mode-plan-dim);
   --mode-text: var(--mode-plan-text);
   --mode-ink: var(--mode-plan-ink);
+}
+
+/*
+ * Marks an application profile wherever its name is, in the color it was
+ * given (`device/protocol.ts`: `PROFILE_COLORS`): the dot beside its name, the
+ * home page's choice of what is edited, the edge of the keyboard while that is
+ * edited, and the mark on its editors. `-soft` is a wash of the color to put
+ * the name on, `-text` the name on that wash, `-line` its thin edge.
+ */
+.profile-dot {
+  display: inline-block;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--profile-color);
+}
+
+/* The default rules have no color of their own: a ring, as in the legend. */
+.profile-dot.is-none {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--text-3);
+}
+
+.profile-blue {
+  --profile-color: #2f7ded;
+  --profile-text: #1a63c5;
+  --profile-soft: #e9f1fe;
+  --profile-line: #a6c7f8;
+}
+
+.profile-purple {
+  --profile-color: #8250df;
+  --profile-text: #6a3cc4;
+  --profile-soft: #f1ebfd;
+  --profile-line: #cdbcf5;
+}
+
+.profile-green {
+  --profile-color: #279d5c;
+  --profile-text: #197a45;
+  --profile-soft: #e5f5eb;
+  --profile-line: #a3dcc0;
+}
+
+.profile-orange {
+  --profile-color: #e27408;
+  --profile-text: #a25705;
+  --profile-soft: #fdf0df;
+  --profile-line: #f7cf9e;
+}
+
+.profile-teal {
+  --profile-color: #1293a6;
+  --profile-text: #0d7080;
+  --profile-soft: #e3f4f6;
+  --profile-line: #a0dbe1;
+}
+
+/* On the dark theme the colors are lights, and the washes a step off the gray they sit on. */
+:root[data-theme='dark'] .profile-blue {
+  --profile-color: #6cb8ff;
+  --profile-text: #a6d0ff;
+  --profile-soft: #24384f;
+  --profile-line: #3f6fa8;
+}
+
+:root[data-theme='dark'] .profile-purple {
+  --profile-color: #b69dff;
+  --profile-text: #cdb9ff;
+  --profile-soft: #362d50;
+  --profile-line: #63509e;
+}
+
+:root[data-theme='dark'] .profile-green {
+  --profile-color: #6ed99b;
+  --profile-text: #93e6b6;
+  --profile-soft: #204033;
+  --profile-line: #317f55;
+}
+
+:root[data-theme='dark'] .profile-orange {
+  --profile-color: #ffa35a;
+  --profile-text: #ffbf8a;
+  --profile-soft: #46321f;
+  --profile-line: #96602c;
+}
+
+:root[data-theme='dark'] .profile-teal {
+  --profile-color: #56cfdc;
+  --profile-text: #84e0ec;
+  --profile-soft: #1c3f43;
+  --profile-line: #2b757e;
 }
 
 html,

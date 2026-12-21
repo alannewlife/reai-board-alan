@@ -1,28 +1,29 @@
 //! Tauri shell: wires the window to [`board::BoardService`], keeps a single
 //! instance, and lets the app live in the menu bar after the window closes.
 
+mod anchor;
+mod apps;
 mod audio;
 mod ble_target;
 mod board;
 mod dial;
 mod engine;
-mod edge_profile;
 mod editor;
 mod events;
 mod executor;
 mod holders;
+mod profiles;
 mod rules;
 mod runner;
 mod token;
 mod tray;
 
+use apps::{AppInfo, AppList};
 use rules::Action;
 
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use board::BoardService;
-use engine::Input;
 use events::KeyBindingPayload;
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
@@ -184,28 +185,64 @@ async fn press_action(state: State<'_, AppState>, action: Action) -> Result<(), 
     state.service()?.runner().press_now(action).await
 }
 
-/// Plays a chord on the rules as if the keyboard had sent it, so a chord can
-/// be tried with no keyboard at hand.
+/// Plays a chord on the rules of the profile being edited — not necessarily
+/// the one in charge — as if the keyboard had sent it, so a chord can be
+/// tried with no keyboard at hand.
 #[tauri::command]
-async fn simulate_chord(state: State<'_, AppState>, held: Vec<u8>, trigger: u8) -> Result<(), String> {
+async fn simulate_chord(
+    state: State<'_, AppState>,
+    held: Vec<u8>,
+    trigger: u8,
+    profile: Option<String>,
+) -> Result<(), String> {
     let runner = Arc::clone(state.service()?.runner());
     state
         .runtime
-        .spawn(async move {
-            for key in &held {
-                runner.feed(Input::Key { index: *key, pressed: true });
-                tokio::time::sleep(Duration::from_millis(60)).await;
-            }
-            runner.feed(Input::Key { index: trigger, pressed: true });
-            tokio::time::sleep(Duration::from_millis(40)).await;
-            runner.feed(Input::Key { index: trigger, pressed: false });
-            tokio::time::sleep(Duration::from_millis(60)).await;
-            for key in held.iter().rev() {
-                runner.feed(Input::Key { index: *key, pressed: false });
-            }
-        })
+        .spawn(async move { runner.simulate(held, trigger, profile).await })
         .await
         .map_err(|error| error.to_string())
+}
+
+// ----- the apps a profile can be for ----------------------------------------
+
+/// The apps open now, and which one the person was in before Alan.
+#[tauri::command]
+fn list_apps(state: State<'_, AppState>) -> AppList {
+    let mut list = apps::running_list();
+    let recent = state.service().ok().and_then(|service| service.runner().before_alan());
+    list.recent = recent.and_then(|bundle_id| list.running.iter().find(|app| app.bundle_id == bundle_id).cloned());
+    list
+}
+
+/// Asks for an app that is not open, in an open panel; `None` when nothing was chosen.
+#[tauri::command]
+async fn pick_app(app: AppHandle) -> Result<Option<AppInfo>, String> {
+    // The panel is a window: the main thread has to show it, and it waits there until it is closed.
+    let (result, done) = tokio::sync::oneshot::channel();
+    app.run_on_main_thread(move || {
+        let _ = result.send(apps::pick());
+    })
+    .map_err(|error| error.to_string())?;
+    done.await.map_err(|error| error.to_string())?
+}
+
+/// An app by its bundle identifier, whether it is open or not: for the name and
+/// the icon of one a profile lists that is not running.
+#[tauri::command]
+fn app_named(bundle_id: String) -> Option<AppInfo> {
+    apps::named(&bundle_id)
+}
+
+/// An app's icon, as a data URL for the window to show.
+#[tauri::command]
+async fn app_icon(app: AppHandle, path: String) -> Result<Option<String>, String> {
+    // Drawing is done on the main thread, where AppKit does it.
+    let (result, done) = tokio::sync::oneshot::channel();
+    app.run_on_main_thread(move || {
+        let _ = result.send(apps::icon(&path));
+    })
+    .map_err(|error| error.to_string())?;
+    Ok(done.await.unwrap_or(None))
 }
 
 /// For `tests/main_thread.rs`, which asks for the switch the way the
@@ -442,6 +479,10 @@ pub fn run() {
             access_app_path,
             press_action,
             simulate_chord,
+            list_apps,
+            pick_app,
+            app_named,
+            app_icon,
             quit_app,
             editor::open_configuration,
             editor::close_configuration,

@@ -3,6 +3,7 @@ import { onMounted, onUnmounted, ref } from 'vue'
 import BindingEditor from './BindingEditor.vue'
 import ChordManager from './ChordManager.vue'
 import Icon from './Icon.vue'
+import ProfileManager from './ProfileManager.vue'
 import { answerConfirm, confirmState } from '../composables/useConfirm'
 import { useSheetFocus } from '../composables/useSheetFocus'
 import { board } from '../stores/board'
@@ -31,12 +32,12 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
       <section
         ref="panel"
         class="sheet-panel"
-        :class="{ 'is-manager': editor?.kind === 'chords' }"
+        :class="{ 'is-manager': editor?.kind === 'chords', 'is-profiles': editor?.kind === 'profiles' }"
         role="dialog"
         aria-modal="true"
         :inert="confirmState.open"
         :aria-hidden="confirmState.open || undefined"
-        :aria-label="editor?.kind === 'chords' ? '组合键管理' : '按键设置'"
+        :aria-label="editor?.kind === 'chords' ? '组合键管理' : editor?.kind === 'profiles' ? '应用方案' : '按键设置'"
         tabindex="-1"
       >
         <p v-if="board.conflict" class="configuration-warning" role="status">
@@ -44,6 +45,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
         </p>
         <BindingEditor v-if="editor?.kind === 'binding'" :index="editor.index" />
         <ChordManager ref="manager" v-else-if="editor?.kind === 'chords'" />
+        <ProfileManager v-else-if="editor?.kind === 'profiles'" />
         <header v-else class="sheet-head">
           <h2 role="status">正在载入设置</h2>
           <button class="icon-btn" aria-label="关闭" type="button" @click="closeEditor"><Icon name="close" /></button>

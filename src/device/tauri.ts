@@ -3,7 +3,7 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import type { KeyBinding } from './protocol'
-import type { BridgeEvent, DeviceBridge } from './types'
+import type { AppInfo, AppList, BridgeEvent, DeviceBridge } from './types'
 
 export function createTauriBridge(): DeviceBridge {
   let unlisten: UnlistenFn | null = null
@@ -54,8 +54,20 @@ export function createTauriBridge(): DeviceBridge {
     async pressAction(action) {
       await invoke('press_action', { action })
     },
-    async simulateChord(held, trigger) {
-      await invoke('simulate_chord', { held, trigger })
+    async simulateChord(held, trigger, profile) {
+      await invoke('simulate_chord', { held, trigger, profile })
+    },
+    async listApps() {
+      return invoke<AppList>('list_apps')
+    },
+    async pickApp() {
+      return invoke<AppInfo | null>('pick_app')
+    },
+    async appNamed(bundleId) {
+      return invoke<AppInfo | null>('app_named', { bundleId })
+    },
+    async appIcon(path) {
+      return invoke<string | null>('app_icon', { path })
     },
   }
 }

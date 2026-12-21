@@ -516,11 +516,73 @@ export function shortcutIsComplete(mods: number, usage: number | null): boolean 
  * the app types it like a hand would, where the keyboard has no code for it.
  * `nothing` is a key mapped to nothing: the app sees it go down, and does
  * nothing — so it can still be held for a chord.
+ * `scroll` is one turn of a wheel, sent from the Mac: a knob turned to read on.
  */
-export type AppAction = { kind: 'hold_selection' } | { kind: 'toggle_selection' } | { kind: 'shortcut'; mods: number; usage: number } | { kind: 'media'; usage: number } | { kind: 'nothing' }
+export type AppAction =
+  | { kind: 'hold_selection' }
+  | { kind: 'toggle_selection' }
+  | { kind: 'shortcut'; mods: number; usage: number }
+  | { kind: 'media'; usage: number }
+  | { kind: 'scroll'; direction: ScrollDirection; target: ScrollTarget; speed: ScrollSpeed }
+  | { kind: 'nothing' }
+
+/** Which way a `scroll` moves what it scrolls: towards the start or the end of the page. */
+export type ScrollDirection = 'up' | 'down'
+
+/** What a `scroll` scrolls: under the pointer, or the body of the window in front. */
+export type ScrollTarget = 'pointer' | 'window'
+
+export type ScrollSpeed = 'slow' | 'normal' | 'fast'
+
+/**
+ * How far one turn of a `scroll` goes. The distances are the first guess at
+ * what reads well on the knob (`ScrollSpeed::points` in Rust carries them
+ * out); they want settling with the knob in the hand.
+ */
+export const SCROLL_SPEEDS: { id: ScrollSpeed; label: string; points: number; hint: string }[] = [
+  { id: 'slow', label: '慢速', points: 40, hint: '逐段精读' },
+  { id: 'normal', label: '标准', points: 100, hint: '正常阅读' },
+  { id: 'fast', label: '快速', points: 300, hint: '快速查找之前的回答' },
+]
+
+const SCROLL_DIRECTIONS: ScrollDirection[] = ['up', 'down']
+const SCROLL_TARGETS: ScrollTarget[] = ['pointer', 'window']
+
+export function isScrollDirection(value: unknown): value is ScrollDirection {
+  return SCROLL_DIRECTIONS.includes(value as ScrollDirection)
+}
+
+export function isScrollTarget(value: unknown): value is ScrollTarget {
+  return SCROLL_TARGETS.includes(value as ScrollTarget)
+}
+
+export function isScrollSpeed(value: unknown): value is ScrollSpeed {
+  return SCROLL_SPEEDS.some((option) => option.id === value)
+}
+
+/**
+ * Whether two actions are the same one: what they do, in every particular.
+ * Two scrolls that go different ways are two settings, not one.
+ */
+export function sameAction(a: AppAction | undefined, b: AppAction | undefined): boolean {
+  if (a?.kind !== b?.kind) return false
+  if (a?.kind === 'shortcut' && b?.kind === 'shortcut') return a.mods === b.mods && a.usage === b.usage
+  if (a?.kind === 'media' && b?.kind === 'media') return a.usage === b.usage
+  if (a?.kind === 'scroll' && b?.kind === 'scroll') return a.direction === b.direction && a.target === b.target && a.speed === b.speed
+  return true
+}
 
 /** A key that does nothing at all. */
 export const NOTHING: AppAction = { kind: 'nothing' }
+
+/**
+ * The direction a knob turn starts out scrolling towards when it is first
+ * made a scroll: the left turn up the page, the right turn down it — the
+ * way a scroll wheel on a knob reads. Anything else starts out going down.
+ */
+export function turnDirection(index: number): ScrollDirection {
+  return index === 0 ? 'up' : 'down'
+}
 
 /**
  * `fn` and nothing else: the board key it is bound to is the Mac's `fn` key.
@@ -540,11 +602,21 @@ export function mediaAction(usage: number): AppAction {
   return { kind: 'media', usage }
 }
 
-/** `fn ⌘ + [`, `静音`, or `不映射`. */
+export function scrollAction(direction: ScrollDirection, target: ScrollTarget, speed: ScrollSpeed): AppAction {
+  return { kind: 'scroll', direction, target, speed }
+}
+
+/** `向上滚动`, `快速向下滚动`; the standard speed goes without saying. */
+export function describeScroll(direction: ScrollDirection, speed: ScrollSpeed): string {
+  return `${speed === 'normal' ? '' : SCROLL_SPEEDS.find((option) => option.id === speed)?.label ?? ''}${direction === 'up' ? '向上' : '向下'}滚动`
+}
+
+/** `fn ⌘ + [`, `静音`, `向下滚动`, or `不映射`. */
 export function describeAction(action: AppAction): string {
   if (action.kind === 'shortcut') return shortcutText(action.mods, action.usage)
   if (action.kind === 'hold_selection') return '按住选择'
   if (action.kind === 'toggle_selection') return '选择开关'
+  if (action.kind === 'scroll') return describeScroll(action.direction, action.speed)
   if (action.kind === 'nothing') return '不映射'
   return MEDIA_OPTIONS.find((option) => option.usage === action.usage)?.label ?? `0x${hex4(action.usage)}`
 }
@@ -559,6 +631,12 @@ export function actionParts(action: AppAction): string[] {
  * Hold one or two keys, then press another: the app answers with `action`.
  * The keyboard knows nothing about chords — it only reports which keys are
  * down — so nothing here is written to it.
+ *
+ * A chord is saved the way a key is, one rule for each dial position it is
+ * live in, each with its own action: every position can be changed, removed
+ * or given back to the default rules on its own. One that does nothing
+ * (`nothing`) is one switched off in an application profile — it holds the
+ * default rules' chord made the same way back.
  */
 export interface ChordRule {
   id: string
@@ -567,8 +645,20 @@ export interface ChordRule {
   /** The key pressed while those are down. */
   trigger: number
   action: AppAction
-  /** Dial positions it applies to; `null` for every position. */
-  modes: BoardMode[] | null
+  /** The one dial position it is live in. */
+  mode: BoardMode
+}
+
+/** A chord by what it is — its keys and what they do — wherever it is saved. */
+export interface ChordSetting {
+  held: number[]
+  trigger: number
+  action: AppAction
+}
+
+/** Whether a chord is switched off: it does nothing, and holds a default one back. */
+export function isOff(action: AppAction): boolean {
+  return action.kind === 'nothing'
 }
 
 /**
@@ -631,25 +721,72 @@ export function describeHeld(keys: number[]): string {
   return [...keys].sort((a, b) => a - b).map(keyName).join(' + ')
 }
 
-/** `所有档位`, or `仅 PLAN`. */
-export function describeModes(modes: BoardMode[] | null): string {
-  return modes === null ? '所有档位' : `仅 ${modes.join(' / ')}`
-}
-
 /** `按住 旋钮按下 再 旋钮左转`. */
 export function describeTrigger(held: number[], trigger: number | null): string {
   return `按住 ${describeHeld(held)}${trigger === null ? '' : ` 再 ${keyName(trigger)}`}`
 }
 
-/** Whether two chords answer to the same keys in at least one shared dial position. */
-export function sameTrigger(
-  a: Pick<ChordRule, 'held' | 'trigger' | 'modes'>,
-  b: Pick<ChordRule, 'held' | 'trigger' | 'modes'>,
-): boolean {
-  if (a.trigger !== b.trigger || describeHeld(a.held) !== describeHeld(b.held)) return false
-  const theirs = b.modes
-  return a.modes === null || theirs === null || a.modes.some((mode) => theirs.includes(mode))
+/** Whether two chords answer to the same keys, whatever they do and wherever they are live. */
+export function sameKeys(a: Pick<ChordRule, 'held' | 'trigger'>, b: Pick<ChordRule, 'held' | 'trigger'>): boolean {
+  return a.trigger === b.trigger && describeHeld(a.held) === describeHeld(b.held)
 }
+
+/**
+ * Whether two chords answer to the same keys in a dial position they share:
+ * `a` is one about to be saved, for the positions `modes`; `b` one that is saved.
+ */
+export function sameTrigger(
+  a: Pick<ChordRule, 'held' | 'trigger'> & { modes: BoardMode[] },
+  b: Pick<ChordRule, 'held' | 'trigger' | 'mode'>,
+): boolean {
+  return sameKeys(a, b) && a.modes.includes(b.mode)
+}
+
+/**
+ * The colors an application profile is drawn in on the window: its dot and
+ * the choice on the home page, the line round the keyboard, the mark on its
+ * editors. So that the profile being edited is told from the default rules,
+ * and from the others, without being read. Each one is a class of its own in
+ * `theme.css` that sets the `--profile-*` variables.
+ */
+export const PROFILE_COLORS = ['blue', 'purple', 'green', 'orange', 'teal'] as const
+
+export type ProfileColor = (typeof PROFILE_COLORS)[number]
+
+export function isProfileColor(value: unknown): value is ProfileColor {
+  return typeof value === 'string' && (PROFILE_COLORS as readonly string[]).includes(value)
+}
+
+/**
+ * An application profile: what the keyboard does while one of its apps is in
+ * front. It holds only what was set for it; everything else it takes from the
+ * default rules, and goes on taking it as those change.
+ */
+export interface Profile {
+  id: string
+  name: string
+  /** Bundle identifiers of the apps it is for. */
+  apps: string[]
+  /**
+   * Whether the keyboard switches to it by itself when one of its apps is in
+   * front. Off, it can still be looked at and edited on the home page.
+   */
+  enabled: boolean
+  /**
+   * What it is drawn in. One that did not say is given the first color no
+   * other profile has (`profileColor`), and keeps it from then on.
+   */
+  color?: ProfileColor
+  chords: ChordRule[]
+  keys: KeyRule[]
+}
+
+/**
+ * A rule as it is in effect for the profile being edited. `inherited` is set
+ * only while a profile is edited: `true` for one taken from the default rules,
+ * `false` for one the profile set itself.
+ */
+export type InEffect<T> = T & { inherited?: boolean }
 
 /**
  * Whether the app can see this key being pressed while it is bound like this.
@@ -703,7 +840,8 @@ export function appMustPress(index: number): boolean {
 export interface ChordDraft {
   held: number[]
   trigger: number | null
-  modes: BoardMode[] | null
+  /** The dial positions it is to be saved for; at least one. */
+  modes: BoardMode[]
 }
 
 export interface ChordProblem {
@@ -712,7 +850,10 @@ export interface ChordProblem {
   message: string
 }
 
-/** What is wrong with a chord about to be saved. `keys` are the app-pressed single keys. */
+/**
+ * What is wrong with a chord about to be saved. `others` are the chords
+ * already saved, and `keys` the app-pressed single keys.
+ */
 export function checkChord(draft: ChordDraft, others: ChordRule[], bindings: KeyBinding[], keys: KeyRule[] = []): ChordProblem[] {
   const problems: ChordProblem[] = []
   if (draft.held.length === 0) {
@@ -724,9 +865,10 @@ export function checkChord(draft: ChordDraft, others: ChordRule[], bindings: Key
     problems.push({ kind: 'error', message: `“${keyName(draft.trigger)}”不能既按住又触发` })
   } else if (draft.held.length > 0) {
     const trigger = draft.trigger
-    const clash = others.find((other) => sameTrigger(other, { held: draft.held, trigger, modes: draft.modes }))
-    if (clash) {
-      problems.push({ kind: 'error', message: `已有一个相同的组合（${describeModes(clash.modes)}），改一下按键或档位` })
+    // Wherever a chord is already made this way, another cannot be: one of them would never go.
+    const taken = others.filter((other) => sameTrigger({ held: draft.held, trigger, modes: draft.modes }, other)).map((other) => other.mode)
+    if (taken.length > 0) {
+      problems.push({ kind: 'error', message: `${taken.join(' / ')} 档已有一个相同的组合，改一下按键或档位` })
     }
   }
 
@@ -769,7 +911,7 @@ export function soloBehavior(index: number, binding: KeyBinding | undefined, key
   return kind === 'shortcut' || kind === 'media' ? 'board' : 'none'
 }
 
-export type BindingKind = 'hold_selection' | 'toggle_selection' | 'unbound' | 'disabled' | 'shortcut' | 'media' | 'reai' | 'script' | 'ai-voice' | 'unknown'
+export type BindingKind = 'hold_selection' | 'toggle_selection' | 'unbound' | 'disabled' | 'shortcut' | 'media' | 'scroll' | 'reai' | 'script' | 'ai-voice' | 'unknown'
 
 export interface BindingInfo {
   kind: BindingKind

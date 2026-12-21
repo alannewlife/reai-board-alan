@@ -30,7 +30,9 @@ onUnmounted(() => document.removeEventListener('pointerdown', onPointerDown))
 
 <template>
   <details ref="menu" class="overflow-menu" @focusout="onFocusOut" @keydown.esc="onEscape">
-    <summary ref="trigger" class="icon-btn" :aria-label="label" :title="label"><span aria-hidden="true">···</span></summary>
+    <summary ref="trigger" class="icon-btn" :aria-label="label" :title="label">
+      <slot name="trigger"><span aria-hidden="true">···</span></slot>
+    </summary>
     <div class="overflow-options popup">
       <slot :close="close" />
     </div>
@@ -63,6 +65,13 @@ summary::-webkit-details-marker { display: none; }
   background: transparent;
   text-align: left;
   font-size: 12px;
+  white-space: nowrap;
 }
 .overflow-options :deep(button:hover:not(:disabled)) { background: var(--surface-2); }
+/* Between kinds of choices in the menu. */
+.overflow-options :deep(hr) {
+  margin: 4px 6px;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
 </style>

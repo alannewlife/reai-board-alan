@@ -30,14 +30,17 @@ getrandom = "0.4"
 # The local checkout of `main`: it carries fixes for firmware 1.75 that are
 # not in the crates.io release.
 reai-board-sdk = { path = "../../reai-board-sdk", features = ["usb", "ble", "virtual-mic"] }
-# Pressing keys on this Mac for the keyboard (chords and `fn`), and telling the
-# window which desktop to show on (tray.rs). Tauri already pulls these in; they
-# are only named here so `executor` and `tray` can use them. NSButton also
-# brings the traffic-light buttons, so they can sit on the title's line.
+# Pressing keys on this Mac for the keyboard (chords, `fn` and scrolling),
+# telling the window which desktop to show on (tray.rs), and — for the app
+# profiles (apps.rs) — asking which apps are open, showing one to be picked,
+# drawing its icon, and finding the window in front for a scroll. Tauri
+# already pulls these in; they are only named here so `executor`, `tray` and
+# `apps` can use them. NSButton also brings the traffic-light buttons, so they
+# can sit on the title's line.
 objc2 = "0.6.5"
-objc2-app-kit = { version = "0.3.2", features = ["NSWorkspace", "NSRunningApplication", "NSEvent", "NSGraphicsContext", "NSWindow", "NSButton", "objc2-core-graphics"] }
-objc2-core-foundation = { version = "0.3.2", features = ["CFDictionary", "CFNumber", "CFString"] }
-objc2-core-graphics = { version = "0.3.2", features = ["CGEvent", "CGEventSource", "CGEventTypes", "CGRemoteOperation"] }
+objc2-app-kit = { version = "0.3.2", features = ["NSWorkspace", "NSRunningApplication", "NSEvent", "NSGraphicsContext", "NSGraphics", "NSImage", "NSBitmapImageRep", "NSOpenPanel", "NSWindow", "NSButton", "objc2-core-graphics"] }
+objc2-core-foundation = { version = "0.3.2", features = ["CFArray", "CFDictionary", "CFNumber", "CFString"] }
+objc2-core-graphics = { version = "0.3.2", features = ["CGEvent", "CGEventSource", "CGEventTypes", "CGGeometry", "CGRemoteOperation", "CGWindow"] }
 objc2-foundation = { version = "0.3.2", features = ["NSGeometry"] }
 
 # The switch of input source needs the real main thread, which a test harness

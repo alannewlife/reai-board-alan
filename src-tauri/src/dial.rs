@@ -34,7 +34,8 @@
 //! it was. This keeps time and asks nothing itself: that is `board.rs`.
 
 /// A dial position, as the SDK names it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "UPPERCASE")]
 pub enum Mode {
     Yolo,
     Chat,

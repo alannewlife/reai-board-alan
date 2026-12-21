@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /** Minimal stroke icons drawn in a 24×24 box. */
-withDefaults(defineProps<{ name: 'mic' | 'ccw' | 'cw' | 'chevron' | 'close' | 'plus' | 'eye-off' | 'minus-circle' | 'help'; size?: number }>(), { size: 18 })
+withDefaults(defineProps<{ name: 'mic' | 'ccw' | 'cw' | 'chevron' | 'close' | 'plus' | 'eye-off' | 'minus-circle' | 'help' | 'folder' | 'arrow-up' | 'arrow-down'; size?: number }>(), { size: 18 })
 </script>
 
 <template>
@@ -50,6 +50,19 @@ withDefaults(defineProps<{ name: 'mic' | 'ccw' | 'cw' | 'chevron' | 'close' | 'p
       <circle cx="12" cy="12" r="9" />
       <path d="M9.3 9.2a2.8 2.8 0 0 1 5.4 0.9c0 1.9-2.7 2.7-2.7 2.7" />
       <circle cx="12" cy="16.4" r="1.05" fill="currentColor" stroke="none" />
+    </template>
+    <!-- The two ways a page scrolls: up towards its start, down towards its end. -->
+    <template v-else-if="name === 'arrow-up'">
+      <path d="M12 19V5" />
+      <path d="M6 11l6-6 6 6" />
+    </template>
+    <template v-else-if="name === 'arrow-down'">
+      <path d="M12 5v14" />
+      <path d="M6 13l6 6 6-6" />
+    </template>
+    <!-- The Finder's folder: where an app that is not open is picked. -->
+    <template v-else-if="name === 'folder'">
+      <path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z" />
     </template>
     <template v-else>
       <path d="M6 6l12 12M18 6L6 18" />

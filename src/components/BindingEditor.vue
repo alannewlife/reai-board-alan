@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import ModeScope from './ModeScope.vue'
+import ProfileBadge from './ProfileBadge.vue'
 import type { BoardMode } from '../device/types'
 import Icon from './Icon.vue'
 import KeycapRow from './KeycapRow.vue'
 import SelectionHint from './SelectionHint.vue'
 import MediaPicker from './MediaPicker.vue'
+import ScrollPicker from './ScrollPicker.vue'
 import ShortcutPicker from './ShortcutPicker.vue'
 import { useMoreBelow } from '../composables/useMoreBelow'
 import {
@@ -22,20 +24,26 @@ import {
   describeKey,
   factoryDefaults,
   isFactoryKey,
+  isOff,
   makeShortcut,
   mediaAction,
+  scrollAction,
   shortcutAction,
   shortcutIsComplete,
   splitShortcut,
+  turnDirection,
   visibleToApp,
   type AppAction,
   type KeyBinding,
+  type ScrollDirection,
+  type ScrollSpeed,
+  type ScrollTarget,
 } from '../device/protocol'
 import { board } from '../stores/board'
-import { closeEditor, editorEntry } from '../stores/editor'
-import { appKeys, chords, hasDifferentKeyActions, keyRuleFor, keysFor } from '../stores/rules'
+import { closeEditor, editorEntry, editorProfile, editorProfileId, editorProfileName } from '../stores/editor'
+import { appKeys, chords, editingId, hasDifferentKeyActions, keyRuleFor, keysFor, ownKeyRules } from '../stores/rules'
 
-type Tab = 'shortcut' | 'media' | 'selection'
+type Tab = 'shortcut' | 'media' | 'selection' | 'scroll'
 
 const draft = reactive({
   tab: 'shortcut' as Tab,
@@ -43,6 +51,9 @@ const draft = reactive({
   mods: 0,
   usage: null as number | null,
   mediaValue: null as number | null,
+  scrollDirection: 'down' as ScrollDirection,
+  scrollTarget: 'window' as ScrollTarget,
+  scrollSpeed: 'normal' as ScrollSpeed,
 })
 
 const props = defineProps<{ index: number }>()
@@ -59,18 +70,26 @@ onBeforeUnmount(() => { active = false })
 
 const binding = computed(() => board.bindings[props.index] ?? (scoped.value ? factoryDefaults()[props.index] : undefined))
 const current = computed(() => mixedModes.value ? null : describeKey(props.index, binding.value, selectedKeys.value))
+
+/** Whether the editor saves to an application profile; `null` there is the default rules. */
+const inProfile = computed(() => editorProfileId.value !== null)
+const profileName = computed(() => editorProfileName.value ?? '')
+const factoryNow = computed(() => isFactoryKey(props.index, binding.value, selectedKeys.value))
 const currentState = computed(() => {
   if (mixedModes.value) return '各档设置不同'
   const info = current.value
   if (!info || info.title === '—') return '尚未读取'
   if (!info.bound) return '无功能'
-  return isFactoryKey(props.index, binding.value, selectedKeys.value) ? '出厂功能' : '自定义功能'
+  if (keyRuleFor(props.index, scope.value)?.inherited === false) return '方案专属功能'
+  // In a profile, what is not its own is taken from the default rules, as those are.
+  if (inProfile.value) return factoryNow.value ? '继承默认 · 出厂功能' : '继承默认 · 已改'
+  return factoryNow.value ? '出厂功能' : '自定义功能'
 })
 
-/** Whether a chord holds this key down while its trigger is pressed. */
+/** Whether a chord holds this key down while its trigger is pressed: one live where the dial is, or in the position being edited. */
 const heldInChord = computed(() => {
   const def = keyDef.value
-  return def !== null && chords.all.some(rule => rule.held.includes(def.index) && (!rule.modes || (scope.value && rule.modes.includes(scope.value))))
+  return def !== null && chords.all.some(rule => !isOff(rule.action) && rule.held.includes(def.index) && (!scope.value || rule.mode === scope.value))
 })
 
 /**
@@ -84,12 +103,16 @@ const whyApp = computed(() => {
   const action = draftAction()
   if (action.kind === 'hold_selection' || action.kind === 'toggle_selection') return '选择状态由 Alan 管理'
   if (action.kind === 'shortcut' && (action.mods & MOD_FN) !== 0) return '键盘发不出 fn'
+  if (action.kind === 'scroll') return '滚轮事件由本应用在电脑上发出，不碰鼠标也不抢焦点'
   if (heldInChord.value) return '它要被按住去组组合键，自己的动作得等松手才发，按住它也不会一直按着'
   return '这样 USB 和蓝牙下都能用'
 })
 
 /** The CHAT position of the dial: never pressed, so there is nothing for the app to answer. */
 const keyboardOnly = computed(() => keyDef.value !== null && !canAppPress(keyDef.value.index))
+
+/** What "保存" says it saves to: read at the last step, it says once more whose settings these are. */
+const saveTitle = computed(() => (keyboardOnly.value ? '保存到键盘（所有方案共用）' : `保存到${editorProfile.value?.name ?? '默认方案'}`))
 
 function seedFromAction(action: AppAction) {
   if (action.kind === 'shortcut') {
@@ -100,6 +123,11 @@ function seedFromAction(action: AppAction) {
   } else if (action.kind === 'toggle_selection' || action.kind === 'hold_selection') {
     draft.holdSelection = action.kind === 'hold_selection'
     draft.tab = 'selection'
+  } else if (action.kind === 'scroll') {
+    draft.scrollDirection = action.direction
+    draft.scrollTarget = action.target
+    draft.scrollSpeed = action.speed
+    draft.tab = 'scroll'
   } else if (action.kind === 'media') {
     draft.tab = 'media'
     draft.mediaValue = action.usage
@@ -118,6 +146,9 @@ watch(
     draft.usage = null
     draft.holdSelection = false
     draft.mediaValue = null
+    draft.scrollTarget = 'window'
+    draft.scrollSpeed = 'normal'
+    draft.scrollDirection = turnDirection(index)
     if (mixedModes.value) return
     const rule = keyRuleFor(index, scope.value)
     if (rule) {
@@ -151,8 +182,22 @@ watch(
 const canHoldSelection = computed(() => canHold(props.index))
 const canSave = computed(() => {
   if (draft.tab === 'selection') return !draft.holdSelection || canHoldSelection.value
+  // A scroll is whole as it stands: every choice has one made.
+  if (draft.tab === 'scroll') return true
   return draft.tab === 'shortcut' ? shortcutIsComplete(draft.mods, draft.usage) : draft.mediaValue !== null
 })
+
+/**
+ * A turn of the knob reads on the way it is turned — left up the page, right
+ * down it — so that is where a scroll starts out, whenever the scroll is
+ * taken up afresh for this key.
+ */
+function pickTab(tab: Tab) {
+  if (tab === 'scroll' && draft.tab !== 'scroll' && keyRuleFor(props.index, scope.value)?.action.kind !== 'scroll') {
+    draft.scrollDirection = turnDirection(props.index)
+  }
+  draft.tab = tab
+}
 
 /** The draft is `fn` on its own: this key becomes the Mac's `fn` key. */
 const isFnKeyDraft = computed(
@@ -169,7 +214,7 @@ const followsTheKey = computed(() => draft.tab !== 'selection' && byApp.value &&
 /** The chords this key is in. A key that becomes the `fn` key cannot stay in them. */
 const chordsUsingKey = computed(() => {
   const def = keyDef.value
-  return def === null ? [] : chords.all.filter((rule) => rule.held.includes(def.index) || rule.trigger === def.index)
+  return def === null ? [] : chords.all.filter((rule) => !isOff(rule.action) && (rule.held.includes(def.index) || rule.trigger === def.index))
 })
 
 /** Whether the app sees this key being pressed right now. */
@@ -202,6 +247,12 @@ const hasSelectedMapping = computed(() => editingAllModes.value
   ? appKeys.all.some(rule => rule.index === props.index)
   : keyRuleFor(props.index, scope.value) !== undefined)
 
+/**
+ * What the profile being edited sets for this key itself, in the positions
+ * being edited. That, and only that, is what "恢复继承" takes away.
+ */
+const ownMapping = computed(() => ownKeyRules(props.index, scope.value).length > 0)
+
 /** "恢复出厂" is only waiting for the keyboard then; nothing more to ask for. */
 const restorePending = computed(() => keyDef.value !== null && appKeys.pending.includes(keyDef.value.index))
 const canRestoreFactory = computed(() => hasSelectedMapping.value || (
@@ -220,6 +271,7 @@ const offersEquivalent = computed(() => {
 
 function draftAction(): AppAction {
   if (draft.tab === 'selection') return draft.holdSelection ? { kind: 'hold_selection' } : { kind: 'toggle_selection' }
+  if (draft.tab === 'scroll') return scrollAction(draft.scrollDirection, draft.scrollTarget, draft.scrollSpeed)
   return draft.tab === 'shortcut' ? shortcutAction(draft.mods, draft.usage ?? 0) : mediaAction(draft.mediaValue ?? 0)
 }
 
@@ -252,16 +304,19 @@ async function commit(entry: Parameters<typeof editorEntry>[0]) {
 function save() {
   if (!canSave.value) return
   const index = props.index
-  if (byApp.value) void commit({ kind: 'save-app-key', index, mode: scope.value, action: draftAction() })
+  if (byApp.value) void commit({ kind: 'save-app-key', index, mode: scope.value, action: draftAction(), profile: editorProfileId.value })
   else void commit({ kind: 'save-board-key', index, binding: draftBinding() })
 }
 
 function disable() {
-  void commit({ kind: 'disable-key', mode: scope.value, index: props.index })
+  void commit({ kind: 'disable-key', mode: scope.value, index: props.index, profile: editorProfileId.value })
 }
 
 function restoreKey() {
-  void commit({ kind: 'restore-key', mode: scope.value, index: props.index })
+  const profile = editorProfileId.value
+  // In a profile there is nothing of the keyboard's to put back: the key goes back to following the default rules.
+  if (profile === null) void commit({ kind: 'restore-key', mode: scope.value, index: props.index })
+  else void commit({ kind: 'restore-inherited', mode: scope.value, index: props.index, profile })
 }
 
 function tryIt() {
@@ -271,7 +326,11 @@ function tryIt() {
 
 <template>
   <header class="sheet-head">
-    <h2>{{ keyDef.name }} <span>按键设置</span></h2>
+    <h2>
+      <span class="title">{{ keyDef.name }} <span>按键设置</span></span>
+      <!-- Whose settings these are, in the profile's color as on the home page; the header never scrolls away. -->
+      <ProfileBadge :profile="editorProfile" :note="keyboardOnly ? '所有方案共用' : '默认方案'" />
+    </h2>
     <!-- What the key should do; always in reach, whatever the body shows. -->
     <div class="sheet-segment">
       <button
@@ -298,9 +357,19 @@ function tryIt() {
         :class="{ active: draft.tab === 'selection' }"
         :aria-pressed="draft.tab === 'selection'"
         type="button"
-        @click="draft.tab = 'selection'"
+        @click="pickTab('selection')"
       >
         选择
+      </button>
+      <button
+        v-if="byApp"
+        class="sheet-segment-btn"
+        :class="{ active: draft.tab === 'scroll' }"
+        :aria-pressed="draft.tab === 'scroll'"
+        type="button"
+        @click="pickTab('scroll')"
+      >
+        滚动
       </button>
     </div>
     <button class="icon-btn" aria-label="关闭" type="button" :disabled="saving" @click="closeEditor">
@@ -332,11 +401,23 @@ function tryIt() {
         </p>
         <details class="mapping-help">
           <summary>工作原理</summary>
-          <p v-if="keyboardOnly" class="sheet-hint">CHAT 档只能由键盘自身发送，无法使用 fn。</p>
+          <p v-if="keyboardOnly" class="sheet-hint">CHAT 档只能由键盘自身发送，无法使用 fn。{{ editingId ? '它保存在键盘上，所有方案共用。' : '' }}</p>
           <p v-else class="sheet-hint">由本应用在电脑上按出来（{{ whyApp }}）。键盘上的这个键保持出厂设置。</p>
-          <p v-if="followsTheKey" class="sheet-hint">电脑上的键跟随实体按键一起按下和松开。</p>
-          <p class="sheet-hint">设为无功能：单按这个键时不触发动作。</p>
-          <p class="sheet-hint">恢复出厂：把所选档位改回键盘原本的功能。</p>
+          <p v-if="followsTheKey" class="sheet-hint">{{
+            draft.tab === 'scroll'
+              ? canHold(index) ? '每按一下滚动一格；按住不放会一直滚动，松开即停。' : '每转一格滚动一次。'
+              : '电脑上的键跟随实体按键一起按下和松开。'
+          }}</p>
+          <template v-if="inProfile">
+            <p class="sheet-hint">方案专属的设置只对「{{ profileName }}」生效。继承的设置跟随默认方案：默认方案里改了，这里也跟着变。</p>
+            <p class="sheet-hint">保存：改过的设置成为这个方案的专属设置。</p>
+            <p class="sheet-hint">设为无功能：在「{{ profileName }}」里单按这个键时不触发动作，默认方案的动作也不会触发。</p>
+            <p class="sheet-hint">恢复继承：去掉这个方案对它的专属设置，回到跟随默认方案。</p>
+          </template>
+          <template v-else>
+            <p class="sheet-hint">设为无功能：单按这个键时不触发动作。</p>
+            <p class="sheet-hint">恢复出厂：把所选档位改回键盘原本的功能。</p>
+          </template>
         </details>
       </div>
       <p v-if="byApp && board.access === false" class="sheet-notice">
@@ -356,6 +437,12 @@ function tryIt() {
         :allow-fn="!keyboardOnly"
       />
       <SelectionHint v-else-if="draft.tab === 'selection'" v-model:hold="draft.holdSelection" :can-hold="canHoldSelection" />
+      <ScrollPicker
+        v-else-if="draft.tab === 'scroll'"
+        v-model:direction="draft.scrollDirection"
+        v-model:target="draft.scrollTarget"
+        v-model:speed="draft.scrollSpeed"
+      />
       <section v-else class="sheet-group">
         <h3 class="sheet-group-label">标准多媒体</h3>
         <MediaPicker :selected="draft.mediaValue" :hint="keyboardOnly ? '由键盘直接发送。再次点击已选的动作可取消选择。' : undefined" @pick="pickMedia" />
@@ -367,7 +454,10 @@ function tryIt() {
   </div>
 
   <footer class="sheet-foot">
-    <button class="btn btn-primary" :disabled="!canSave || board.busy || saving" type="button" @click="save">保存自定义功能</button>
+    <button class="btn btn-primary" :disabled="!canSave || board.busy || saving" type="button" :title="saveTitle" @click="save">
+      <template v-if="keyboardOnly">保存到键盘（所有方案共用）</template>
+      <template v-else>保存到<span class="save-target">{{ editorProfile?.name ?? '默认方案' }}</span></template>
+    </button>
     <button
       v-if="canTry"
       class="btn"
@@ -380,7 +470,7 @@ function tryIt() {
     </button>
     <!-- What "保存" will do, right beside it; the footer never scrolls away. -->
     <div class="will-send">
-      <span class="will-send-label">{{ byApp ? '将按出' : '将发送' }}</span>
+      <span class="will-send-label">{{ draft.tab === 'scroll' ? '将执行' : byApp ? '将按出' : '将发送' }}</span>
       <KeycapRow :action="canSave ? draftAction() : undefined" />
       <!-- The same warning as in the body, where it cannot scroll out of sight. -->
       <span v-if="hidesKey" class="will-unseen" :title="UNSEEN_BY_SAVING">
@@ -392,12 +482,25 @@ function tryIt() {
       class="sheet-link"
       :disabled="board.busy || saving"
       type="button"
-      :title="editingAllModes ? '三个档位单按这个键时都不执行动作' : '在所选范围单按这个键时不执行动作'"
+      :title="inProfile
+        ? `只在「${profileName}」里不触发动作；默认方案的动作也不触发`
+        : (editingAllModes ? '三个档位单按这个键时都不执行动作' : '在所选范围单按这个键时不执行动作')"
       @click="disable"
     >
       设为无功能
     </button>
     <button
+      v-if="inProfile"
+      class="sheet-link"
+      :disabled="board.busy || saving || !ownMapping"
+      type="button"
+      :title="ownMapping ? '去掉这个方案的专属设置，回到跟随默认方案' : '这个键没有专属设置，已经在沿用默认方案'"
+      @click="restoreKey"
+    >
+      恢复继承
+    </button>
+    <button
+      v-else
       class="sheet-link"
       :disabled="board.busy || saving || !canRestoreFactory"
       type="button"
@@ -411,7 +514,20 @@ function tryIt() {
 </template>
 
 <style scoped>
-.sheet-head h2 span {
+/* The key's name, then whose settings these are, side by side. */
+.sheet-head h2 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* The key's name keeps its width; a long profile name is what gives. */
+.sheet-head h2 .title {
+  flex: none;
+}
+
+/* "按键设置", after the key's name. */
+.sheet-head h2 .title > span {
   margin-inline-start: 6px;
   color: var(--text-2);
   font-size: 13px;

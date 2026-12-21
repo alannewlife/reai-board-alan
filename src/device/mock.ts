@@ -5,9 +5,20 @@
  */
 
 import { cloneBindings, factoryDefaults, UNBOUND, type KeyBinding } from './protocol'
-import type { BoardMode, BridgeEvent, DeviceBridge, SearchState } from './types'
+import type { AppInfo, BoardMode, BridgeEvent, DeviceBridge, SearchState } from './types'
 
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+
+/** A few apps as macOS would name them, for the application profiles. */
+const EDGE: AppInfo = { bundleId: 'com.microsoft.edgemac', name: 'Microsoft Edge', path: '/Applications/Microsoft Edge.app' }
+const RUNNING: AppInfo[] = [
+  { bundleId: 'com.apple.finder', name: '访达', path: '/System/Library/CoreServices/Finder.app' },
+  EDGE,
+  { bundleId: 'com.google.chrome', name: 'Google Chrome', path: '/Applications/Google Chrome.app' },
+  { bundleId: 'com.apple.Safari', name: 'Safari', path: '/Applications/Safari.app' },
+  { bundleId: 'com.apple.dt.Xcode', name: 'Xcode', path: '/Applications/Xcode.app' },
+  { bundleId: 'com.blackmagic-design.DaVinciResolve', name: 'DaVinci Resolve', path: '/Applications/DaVinci Resolve/DaVinci Resolve.app' },
+]
 
 export function createMockBridge(): DeviceBridge {
   let emit: ((event: BridgeEvent) => void) | null = null
@@ -16,6 +27,8 @@ export function createMockBridge(): DeviceBridge {
   let micInstalled = true
   let access: boolean | null = null
   let streamingTimer: ReturnType<typeof setTimeout> | undefined
+  /** The app that was in front before this one, as the system knows it. */
+  let recent: AppInfo | null = EDGE
 
   const push = (event: BridgeEvent) => emit?.(event)
 
@@ -91,11 +104,26 @@ export function createMockBridge(): DeviceBridge {
       await wait(60)
       for (const key of [...held].reverse()) push({ type: 'key', index: key, pressed: false })
     },
+    async listApps() {
+      await wait(200)
+      return { recent, running: RUNNING.map((app) => ({ ...app })) }
+    },
+    // No panel in a browser: nothing is ever picked, and nothing draws icons.
+    async pickApp() {
+      return null
+    },
+    async appNamed(bundleId) {
+      return RUNNING.find((app) => app.bundleId === bundleId) ?? null
+    },
+    async appIcon() {
+      return null
+    },
   }
 
   // Dev-only handles for exercising the UI from the browser console, e.g.
-  // `__mockBoard.press(3, true)`.
-  ;(window as unknown as { __mockBoard: unknown }).__mockBoard = {
+  // `__mockBoard.press(3, true)`. Put in place by `start`, so that a bridge made
+  // for something else does not take them over.
+  const handles = {
     press(index: number, pressed: boolean) {
       push({ type: 'key', index, pressed })
     },
@@ -124,7 +152,16 @@ export function createMockBridge(): DeviceBridge {
     connect() {
       connect()
     },
+    /** The app that was in front before this one: offered first for a profile. */
+    inFront(app: AppInfo) {
+      recent = app
+    },
   }
+
+  bridge.start = ((start) => async (onEvent: (event: BridgeEvent) => void) => {
+    ;(window as unknown as { __mockBoard: unknown }).__mockBoard = handles
+    await start(onEvent)
+  })(bridge.start)
 
   return bridge
 }

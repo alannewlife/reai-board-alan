@@ -35,6 +35,23 @@ export type BoardMode = 'CHAT' | 'YOLO' | 'PLAN'
  */
 export type SearchState = 'usb_only' | 'bluetooth' | 'bound_elsewhere'
 
+/** An app a profile can be for, named the way macOS tells apps apart. */
+export interface AppInfo {
+  bundleId: string
+  /** The name a person recognizes. */
+  name: string
+  /** Where the app is on disk. */
+  path: string
+}
+
+/** What there is to choose from when an app is added to a profile. */
+export interface AppList {
+  /** The app that was in front before this one, if it is open now and one is known. */
+  recent: AppInfo | null
+  /** The apps open now, by name; this app is not among them. */
+  running: AppInfo[]
+}
+
 export type BridgeEvent =
   | { type: 'connection'; connection: ConnectionKind | null; deviceInfo: DeviceInfo | null }
   /** Told whenever what Alan does about a keyboard that is not connected changes. */
@@ -82,6 +99,14 @@ export interface DeviceBridge {
   appPath(): Promise<string | null>
   /** Presses an action right now. */
   pressAction(action: AppAction): Promise<void>
-  /** Plays a chord through the rules as if the keyboard had sent it. */
-  simulateChord(held: number[], trigger: number): Promise<void>
+  /** Plays a chord through the rules of the profile being edited, as if the keyboard had sent it. */
+  simulateChord(held: number[], trigger: number, profile: string | null): Promise<void>
+  /** The apps open now, and the one that was in front before this one. */
+  listApps(): Promise<AppList>
+  /** Asks for an app that is not open; `null` when nothing was chosen. */
+  pickApp(): Promise<AppInfo | null>
+  /** An app by its bundle identifier, open or not; `null` when the system knows none. */
+  appNamed(bundleId: string): Promise<AppInfo | null>
+  /** An app's icon as a data URL; `null` where none can be drawn. */
+  appIcon(path: string): Promise<string | null>
 }

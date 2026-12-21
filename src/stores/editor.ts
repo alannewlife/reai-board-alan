@@ -1,33 +1,75 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { emitTo, listen } from '@tauri-apps/api/event'
-import { getCurrentWindow } from '@tauri-apps/api/window'
-import { nextTick, ref, watch } from 'vue'
-import { KEY_CLASS, NOTHING, appMustPress, factoryDefaults, keyName, sameBinding } from '../device/protocol'
+import { computed, nextTick, ref, watch } from 'vue'
+import { KEY_CLASS, NOTHING, appMustPress, canAppPress, factoryDefaults, keyName, sameBinding, type Profile } from '../device/protocol'
 import type { BoardMode } from '../device/types'
-import type { AppAction, ChordRule, KeyBinding } from '../device/protocol'
+import type { AppAction, ChordSetting, KeyBinding } from '../device/protocol'
+import { CONFIGURATION, MAIN, isConfigurationWindow } from '../device/window'
 import {
   board, describeError, pressNow, refreshAccess, requestAccess, saveBinding, showToast, tryChord,
 } from './board'
-import { appKeys, chords, flushRules, newChordId, removeChord, restoreFactoryKey, saveAppKey, saveChord } from './rules'
+import {
+  appKeys, chords, deleteProfile, editingId, flushRules, newChordId, profiles, restoreChord, restoreFactoryKey,
+  restoreInheritedKey, saveAppKey, saveProfile, setChord,
+} from './rules'
 
-const MAIN = 'main'
-const CONFIGURATION = 'configuration'
+export { isConfigurationWindow }
+
 const native = isTauri()
-export const isConfigurationWindow = native && getCurrentWindow().label === CONFIGURATION
 
-type Editor = { kind: 'binding'; index: number } | { kind: 'chords' }
+/**
+ * What is being edited. A key's settings and the chords are saved to one
+ * profile — the one the home page was editing when the editor opened — or to
+ * the default rules; that is fixed here, so switching apps (or the home page's
+ * profile, which cannot be done while an editor is open) changes nothing about
+ * where the changes go.
+ */
+type Editor =
+  | { kind: 'binding'; index: number; profile: string | null }
+  | { kind: 'chords'; profile: string | null }
+  | { kind: 'profiles'; select: string | null; create: boolean }
 export const editor = ref<Editor | null>(null)
 export const openingEditor = ref(false)
 
+/** The profile an open editor saves to; `null` is the default rules. */
+export const editorProfileId = computed(() => (editor.value !== null && 'profile' in editor.value ? editor.value.profile : null))
+
+/** That profile as saved, for its name and its color. */
+export const editorProfile = computed(() => profiles.value.find((profile) => profile.id === editorProfileId.value) ?? null)
+
+export const editorProfileName = computed(() => editorProfile.value?.name ?? null)
+
+/** The settings of one key. The CHAT position is kept on the keyboard, the same for every profile. */
+export function keyEditor(index: number): Editor {
+  return { kind: 'binding', index, profile: canAppPress(index) ? editingId.value : null }
+}
+
+export function chordEditor(): Editor {
+  return { kind: 'chords', profile: editingId.value }
+}
+
+/** The application profiles; `create` starts a new one straight away. */
+export function profileEditor(create = false): Editor {
+  return { kind: 'profiles', select: editingId.value, create }
+}
+
 type Entry =
-  | { kind: 'save-app-key'; mode: BoardMode | null; index: number; action: AppAction }
+  | { kind: 'save-app-key'; mode: BoardMode | null; index: number; action: AppAction; profile: string | null }
   | { kind: 'save-board-key'; index: number; binding: KeyBinding }
-  | { kind: 'disable-key'; mode: BoardMode | null; index: number }
+  | { kind: 'disable-key'; mode: BoardMode | null; index: number; profile: string | null }
   | { kind: 'restore-key'; mode: BoardMode | null; index: number }
+  | { kind: 'restore-inherited'; mode: BoardMode | null; index: number; profile: string }
   | { kind: 'test-key'; action: AppAction }
-  | { kind: 'save-chord'; rule: ChordRule }
-  | { kind: 'remove-chord'; id: string }
-  | { kind: 'test-chord'; held: number[]; trigger: number }
+  /**
+   * A chord for the dial positions `after.modes` names, and no others; `before`
+   * is the same chord as it was, when one was being edited (`setChord`). With
+   * no `after` it is only taken away.
+   */
+  | { kind: 'set-chord'; before: ChordSetting | null; after: (ChordSetting & { modes: BoardMode[] }) | null; profile: string | null }
+  | { kind: 'restore-chord'; keys: Pick<ChordSetting, 'held' | 'trigger'>; profile: string }
+  | { kind: 'test-chord'; held: number[]; trigger: number; profile: string | null }
+  | { kind: 'save-profile'; profile: Profile; take: Record<string, string[]>; select: boolean }
+  | { kind: 'delete-profile'; id: string }
   | { kind: 'refresh-access' }
   | { kind: 'request-access' }
 
@@ -46,12 +88,15 @@ function editorState() {
     chords: chords.all,
     keys: appKeys.all,
     pending: appKeys.pending,
+    profiles: profiles.value,
+    editingId: editingId.value,
   }
 }
 
 type State = ReturnType<typeof editorState>
 type Request = { session: string; id: number; entry: Entry }
-type Reply = { session: string; id: number; ok: boolean; error?: string }
+/** `value` is what the entry gave back, for the few that say more than that they went. */
+type Reply = { session: string; id: number; ok: boolean; error?: string; value?: unknown }
 
 let hostReady: Promise<unknown> = Promise.resolve()
 let session: string | null = null
@@ -94,7 +139,8 @@ export function startEditorHost(rulesReady: Promise<void>) {
       const { id, entry } = payload
       const reply: Reply = { session, id, ok: false }
       try {
-        reply.ok = await applyEntry(entry)
+        reply.value = await applyEntry(entry)
+        reply.ok = true
       } catch (error) {
         reply.error = describeError(error)
       }
@@ -146,6 +192,9 @@ export async function connectEditor() {
         connection: state.connection, conflict: state.conflict, access: state.access, appPath: state.appPath,
         busy: state.busy, toast: state.toast,
       })
+      // Set before the rules: with each, the rules in effect are worked out anew from what there is.
+      profiles.value = state.profiles
+      editingId.value = state.editingId
       chords.all = state.chords
       appKeys.all = state.keys
       appKeys.pending = state.pending
@@ -160,9 +209,15 @@ export async function connectEditor() {
   void editorEntry({ kind: 'refresh-access' })
 }
 
-export async function editorEntry(entry: Entry): Promise<boolean> {
+/**
+ * Carries an entry out in the main window — from a configuration window by
+ * way of it, with the state published as it goes — and gives back what the
+ * entry has to say, `true` for most; `false` when it did not go, which is
+ * said in a toast as well.
+ */
+export async function editorEntry<T = true>(entry: Entry): Promise<T | false> {
   try {
-    if (!isConfigurationWindow) return await applyEntry(entry)
+    if (!isConfigurationWindow) return (await applyEntry(entry)) as T
     const id = ++sequence
     let timer: ReturnType<typeof setTimeout> | undefined
     try {
@@ -172,7 +227,7 @@ export async function editorEntry(entry: Entry): Promise<boolean> {
         void emitTo(MAIN, 'configuration-entry', { session: childSession, id, entry }).catch(reject)
       })
       if (reply.error) throw new Error(reply.error)
-      return reply.ok
+      return reply.ok ? (reply.value as T) : false
     } finally {
       clearTimeout(timer)
       pending.delete(id)
@@ -183,16 +238,16 @@ export async function editorEntry(entry: Entry): Promise<boolean> {
   }
 }
 
-async function applyEntry(entry: Entry): Promise<boolean> {
+async function applyEntry(entry: Entry): Promise<unknown> {
   switch (entry.kind) {
     case 'save-app-key':
-      await saveAppKey(entry.index, entry.action, entry.mode)
+      await saveAppKey(entry.index, entry.action, entry.mode, entry.profile)
       break
     case 'save-board-key':
       return saveBinding(entry.index, entry.binding)
     case 'disable-key': {
       if (appMustPress(entry.index)) {
-        await saveAppKey(entry.index, NOTHING, entry.mode)
+        await saveAppKey(entry.index, NOTHING, entry.mode, entry.profile)
         await flushRules()
       } else {
         const current = board.bindings[entry.index]
@@ -212,17 +267,28 @@ async function applyEntry(entry: Entry): Promise<boolean> {
       }
       break
     }
-    case 'save-chord':
-      saveChord(entry.rule)
+    case 'restore-inherited':
+      await restoreInheritedKey(entry.index, entry.mode, entry.profile)
       break
-    case 'remove-chord':
-      removeChord(entry.id)
+    case 'set-chord': {
+      const switchedOff = setChord(entry.before, entry.after, entry.profile)
+      await flushRules()
+      return { switchedOff }
+    }
+    case 'restore-chord':
+      restoreChord(entry.keys, entry.profile)
       break
     case 'test-key':
       await pressNow(entry.action)
       return true
     case 'test-chord':
-      await tryChord(entry.held, entry.trigger)
+      await tryChord(entry.held, entry.trigger, entry.profile)
+      return true
+    case 'save-profile':
+      await saveProfile(entry.profile, entry.take, entry.select)
+      return true
+    case 'delete-profile':
+      await deleteProfile(entry.id)
       return true
     case 'request-access':
       await requestAccess()

@@ -136,6 +136,11 @@ impl Engine {
         self.down.iter().any(|key| holdable(*key))
     }
 
+    /// Where the dial is, as far as the engine knows (`Input::Mode`).
+    pub fn mode(&self) -> Option<&str> {
+        self.mode.as_deref()
+    }
+
     pub fn solo_action(&self, index: u8) -> Option<Action> {
         self.rules.solo_action(index, self.mode.as_deref())
     }
@@ -246,20 +251,22 @@ impl Engine {
         self.solo_action(index).map_or_else(Vec::new, |action| self.dispatch(action, None))
     }
 
-    /// The one chord whose trigger is `trigger` and whose keys are all down,
-    /// as (what it does, the keys it holds). With two ready at once the more
-    /// particular one goes: more keys held, then one scoped to the dial's position.
+    /// The one chord whose trigger is `trigger`, whose keys are all down and
+    /// that may go where the dial is, as (what it does, the keys it holds).
+    /// With two ready at once the more particular one goes: the one holding
+    /// more keys. Of two made the same way — which no window writes — the
+    /// first, as [`Rules::chord_live`] does.
     fn chord_ready(&self, trigger: u8) -> Option<(Action, Vec<u8>)> {
         let mut ready: Option<&ChordRule> = None;
         for rule in &self.rules.chords {
             if rule.trigger != trigger
                 || !rule.held.iter().all(|key| self.down.contains(key))
                 || rule.held.iter().any(|key| self.rules.is_fn_key(*key, self.mode.as_deref()))
-                || !Rules::in_mode(&rule.modes, self.mode.as_deref())
+                || !self.rules.chord_live(rule, self.mode.as_deref())
             {
                 continue;
             }
-            if ready.is_none_or(|current| particularity(rule) > particularity(current)) {
+            if ready.is_none_or(|current| rule.held.len() > current.held.len()) {
                 ready = Some(rule);
             }
         }
@@ -267,14 +274,11 @@ impl Engine {
     }
 }
 
-fn particularity(rule: &ChordRule) -> (usize, bool) {
-    (rule.held.len(), rule.modes.is_some())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rules::{FN, KeyRule};
+    use crate::dial::Mode;
+    use crate::rules::{FN, KeyRule, ScrollDirection, ScrollSpeed, ScrollTarget};
 
     const ZOOM_IN: Action = Action::Shortcut { mods: 0x08, usage: 0x1d };
     const ZOOM_OUT: Action = Action::Shortcut { mods: 0x08, usage: 0x1b };
@@ -289,24 +293,20 @@ mod tests {
         Engine {
             rules: Rules {
                 version: 2,
-                chords: vec![
-                    chord("left", &[2], 0, ZOOM_OUT, None),
-                    chord("right", &[2], 1, ZOOM_IN, None),
-                ],
+                chords: [everywhere("left", &[2], 0, ZOOM_OUT), everywhere("right", &[2], 1, ZOOM_IN)].concat(),
                 keys: vec![KeyRule { mode: None, index: 2, action: MUTE }],
             },
             ..Engine::default()
         }
     }
 
-    fn chord(id: &str, held: &[u8], trigger: u8, action: Action, modes: Option<&[&str]>) -> ChordRule {
-        ChordRule {
-            id: id.to_string(),
-            held: held.to_vec(),
-            trigger,
-            action,
-            modes: modes.map(|names| names.iter().map(|name| name.to_string()).collect()),
-        }
+    fn chord(id: &str, held: &[u8], trigger: u8, action: Action, mode: &str) -> ChordRule {
+        ChordRule { id: id.to_string(), held: held.to_vec(), trigger, action, mode: Mode::named(mode).unwrap() }
+    }
+
+    /// The same chord in every dial position, as files said it before each position had its own.
+    fn everywhere(id: &str, held: &[u8], trigger: u8, action: Action) -> Vec<ChordRule> {
+        [Mode::Yolo, Mode::Chat, Mode::Plan].iter().map(|&mode| chord(&format!("{id}@{}", mode.name()), held, trigger, action, mode.name())).collect()
     }
 
     fn down(engine: &mut Engine, key: u8) -> Vec<Step> {
@@ -352,7 +352,11 @@ mod tests {
         let mut engine = knob_chords();
         let right = Action::Shortcut { mods: 0, usage: 0x4f };
         engine.rules.keys = vec![KeyRule { mode: None, index: 2, action: Action::HoldSelection }, KeyRule { mode: None, index: 1, action: right }];
-        engine.rules.chords[1].action = right;
+        for rule in &mut engine.rules.chords {
+            if rule.trigger == 1 {
+                rule.action = right;
+            }
+        }
         assert_eq!(down(&mut engine, 2), [Step::Selection(true)]);
         for _ in 0..2 {
             assert_eq!(knob_turn(&mut engine, 1), [Step::Fire(Action::Shortcut { mods: 2, usage: 0x4f })]);
@@ -368,7 +372,7 @@ mod tests {
             KeyRule { mode: None, index: 2, action: Action::HoldSelection },
             KeyRule { mode: None, index: 4, action: Action::ToggleSelection },
         ];
-        engine.rules.chords.push(chord("hold", &[3], 7, Action::HoldSelection, None));
+        engine.rules.chords.extend(everywhere("hold", &[3], 7, Action::HoldSelection));
         down(&mut engine, 3);
         assert_eq!(down(&mut engine, 7), [Step::Selection(true)]);
         assert!(up(&mut engine, 3).is_empty());
@@ -437,7 +441,7 @@ mod tests {
     }
 
     #[test]
-    fn with_nothing_known_about_the_dial_only_what_is_scoped_to_nothing_is_live() {
+    fn with_nothing_known_about_the_dial_only_what_every_position_agrees_on_is_live() {
         let mut engine = Engine::default();
         engine.set_rules(Rules::parse(
             r#"{"keys":[
@@ -457,7 +461,7 @@ mod tests {
         engine.feed(Input::DialUnknown);
         assert!(down(&mut engine, 2).is_empty());
         assert!(knob_turn(&mut engine, 0).is_empty());
-        // A chord for every position still goes.
+        // A chord the same in every position still goes.
         assert_eq!(knob_turn(&mut engine, 1), [Step::Fire(MUTE)]);
         assert!(up(&mut engine, 2).is_empty());
         assert_eq!(down(&mut engine, 7), [Step::Hold(SPACE)]);
@@ -486,8 +490,9 @@ mod tests {
     #[test]
     fn chord_toggles_once_and_disconnect_clears_selection() {
         let mut engine = knob_chords();
-        engine.rules.chords[1].action = Action::ToggleSelection;
-        engine.rules.chords[0].action = Action::Shortcut { mods: 4, usage: 0x52 };
+        for rule in &mut engine.rules.chords {
+            rule.action = if rule.trigger == 1 { Action::ToggleSelection } else { Action::Shortcut { mods: 4, usage: 0x52 } };
+        }
         down(&mut engine, 2);
         assert_eq!(knob_turn(&mut engine, 1), [Step::Selection(true)]);
         assert_eq!(knob_turn(&mut engine, 0), [Step::Fire(Action::Shortcut { mods: 6, usage: 0x52 })]);
@@ -616,7 +621,7 @@ mod tests {
         let mut engine = Engine::default();
         engine.set_rules(Rules {
             version: 2,
-            chords: vec![chord("both", &[7, 8], 0, ZOOM_IN, None)],
+            chords: [everywhere("both", &[7, 8], 0, ZOOM_IN)].concat(),
             keys: vec![KeyRule { mode: None, index: 7, action: MUTE }, KeyRule { mode: None, index: 8, action: MUTE }],
         });
         assert_eq!(down(&mut engine, 7), vec![]);
@@ -635,7 +640,7 @@ mod tests {
         let mut engine = Engine::default();
         engine.set_rules(Rules {
             version: 2,
-            chords: vec![chord("tab", &[7], 3, ZOOM_OUT, None)],
+            chords: [everywhere("tab", &[7], 3, ZOOM_OUT)].concat(),
             keys: vec![KeyRule { mode: None, index: 3, action: ZOOM_IN }, KeyRule { mode: None, index: 7, action: MUTE }],
         });
         // Tab takes part in no chord as a held key: it is its own key, down for as long as it is.
@@ -651,7 +656,7 @@ mod tests {
     #[test]
     fn the_order_the_held_keys_go_down_in_does_not_matter() {
         let mut engine = Engine::default();
-        engine.set_rules(Rules { version: 2, chords: vec![chord("both", &[7, 8], 0, ZOOM_IN, None)], keys: Vec::new() });
+        engine.set_rules(Rules { version: 2, chords: [everywhere("both", &[7, 8], 0, ZOOM_IN)].concat(), keys: Vec::new() });
         down(&mut engine, 8);
         down(&mut engine, 7);
         assert_eq!(knob_turn(&mut engine, 0), vec![Step::Fire(ZOOM_IN)]);
@@ -662,7 +667,7 @@ mod tests {
         let mut engine = Engine::default();
         engine.set_rules(Rules {
             version: 2,
-            chords: vec![chord("one", &[7], 0, ZOOM_OUT, None), chord("two", &[7, 8], 0, ZOOM_IN, None)],
+            chords: [everywhere("one", &[7], 0, ZOOM_OUT), everywhere("two", &[7, 8], 0, ZOOM_IN)].concat(),
             keys: Vec::new(),
         });
         down(&mut engine, 7);
@@ -672,21 +677,24 @@ mod tests {
 
     #[test]
     fn a_chord_for_one_dial_position_is_live_only_there() {
+        // ACTION held, the knob turned left: something else again in PLAN.
         let rules = || {
             Rules {
                 version: 2,
                 chords: vec![
-                    chord("plan-only", &[7], 0, ZOOM_OUT, Some(&["PLAN"])),
-                    chord("elsewhere", &[7], 0, ZOOM_IN, None),
+                    chord("elsewhere@YOLO", &[7], 0, ZOOM_IN, "YOLO"),
+                    chord("elsewhere@CHAT", &[7], 0, ZOOM_IN, "CHAT"),
+                    chord("plan-only", &[7], 0, ZOOM_OUT, "PLAN"),
                 ],
                 keys: Vec::new(),
             }
         };
-        // The dial's position is not known yet: the every-position chord is the one to go.
+        // The dial's position is not known yet, and the positions do not agree: nothing goes.
         let mut engine = Engine::default();
         engine.set_rules(rules());
         down(&mut engine, 7);
-        assert_eq!(knob_turn(&mut engine, 0), vec![Step::Fire(ZOOM_IN)]);
+        assert_eq!(knob_turn(&mut engine, 0), vec![]);
+        assert!(up(&mut engine, 7).is_empty());
 
         let mut engine = Engine::default();
         engine.set_rules(rules());
@@ -714,7 +722,7 @@ mod tests {
         let mut engine = Engine::default();
         engine.set_rules(Rules {
             version: 2,
-            chords: vec![chord("with-it", &[5], 0, ZOOM_IN, None)],
+            chords: [everywhere("with-it", &[5], 0, ZOOM_IN)].concat(),
             keys: vec![KeyRule { mode: None, index: 5, action: Action::Nothing }],
         });
         // On its own, pressed or let go, it does nothing.
@@ -743,7 +751,7 @@ mod tests {
         Engine {
             rules: Rules {
                 version: 2,
-                chords: vec![chord("fn-held", &[4], 0, ZOOM_IN, None), chord("fn-triggers", &[7], 4, ZOOM_OUT, None)],
+                chords: [everywhere("fn-held", &[4], 0, ZOOM_IN), everywhere("fn-triggers", &[7], 4, ZOOM_OUT)].concat(),
                 keys: vec![KeyRule { mode: None, index: 4, action: FN_KEY }],
             },
             ..Engine::default()
@@ -784,6 +792,35 @@ mod tests {
         // The release that never came is nothing.
         assert_eq!(up(&mut engine, 4), vec![]);
         assert_eq!(engine.reset(), vec![]);
+    }
+
+    #[test]
+    fn a_turn_can_scroll_and_a_held_key_scrolls_while_it_is_down() {
+        let scroll = |direction| Action::Scroll { direction, target: ScrollTarget::Window, speed: ScrollSpeed::Fast };
+        let mut engine = Engine::default();
+        engine.set_rules(Rules {
+            version: 5,
+            chords: vec![chord("fast", &[7], 0, scroll(ScrollDirection::Up), "CHAT")],
+            keys: vec![
+                KeyRule { mode: Some("CHAT".into()), index: 0, action: scroll(ScrollDirection::Down) },
+                KeyRule { mode: Some("CHAT".into()), index: 6, action: scroll(ScrollDirection::Down) },
+            ],
+        });
+        engine.feed(Input::Mode("CHAT".into()));
+        // A turn is over at once: one scroll for each, as many times as it is turned.
+        assert_eq!(knob_turn(&mut engine, 0), vec![Step::Fire(scroll(ScrollDirection::Down))]);
+        assert_eq!(knob_turn(&mut engine, 0), vec![Step::Fire(scroll(ScrollDirection::Down))]);
+        // A key that can be held goes down and comes up with the key, as any other does: what is down is its scrolling.
+        assert_eq!(down(&mut engine, 6), vec![Step::Hold(scroll(ScrollDirection::Down))]);
+        assert_eq!(up(&mut engine, 6), vec![Step::Release(scroll(ScrollDirection::Down))]);
+        // ACTION held, the knob turned: the chord, once per turn, and ACTION's own action does not go off.
+        down(&mut engine, 7);
+        assert_eq!(knob_turn(&mut engine, 0), vec![Step::Fire(scroll(ScrollDirection::Up))]);
+        assert_eq!(up(&mut engine, 7), vec![]);
+        // While selecting, a scroll is still a scroll: only arrows take Shift.
+        engine.rules.keys.push(KeyRule { mode: Some("CHAT".into()), index: 4, action: Action::ToggleSelection });
+        assert_eq!(down(&mut engine, 4), vec![Step::Selection(true)]);
+        assert_eq!(knob_turn(&mut engine, 0), vec![Step::Fire(scroll(ScrollDirection::Down))]);
     }
 
     #[test]

@@ -8,18 +8,22 @@
  * What the plate says about each control: a little white light when it is
  * as it left the factory and an amber one when it was changed, a white ring
  * around the one whose settings are open, and the control going down while
- * it is held on the real board. The mat's upper edge carries the legend and
- * the button that resets the whole board.
+ * it is held on the real board. While an application profile is edited, a
+ * blue light marks what the profile sets itself, as against what it takes
+ * from the default rules, and the edge of the mat is a thin line of the
+ * profile's color. The mat's upper edge carries the legend, the choice of
+ * what is edited, and the button that resets the whole board.
  */
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import Icon from './Icon.vue'
 import OverflowMenu from './OverflowMenu.vue'
+import ProfilePicker from './ProfilePicker.vue'
 import { askConfirm } from '../composables/useConfirm'
 import { KEY_DEFS, describeKey, isFactoryKey, keyName, modeClass } from '../device/protocol'
 import type { BoardMode } from '../device/types'
 import { board, isPressed, resetToDefault } from '../stores/board'
-import { openEditor } from '../stores/editor'
-import { keysFor, chordCount, isBound, keyRuleFor } from '../stores/rules'
+import { chordEditor, keyEditor, openEditor, profileEditor } from '../stores/editor'
+import { appKeys, editingProfile, keysFor, chordCount, isBound, keyRuleFor, profileColor, profiles } from '../stores/rules'
 
 /**
  * Two rows, as on the board, on a grid of quarter-key units: Tab, New, Esc
@@ -68,6 +72,12 @@ const reverseGroups = [
   { name: '拨杆', kind: 'dial', keys: positions.map(({ index, mode }) => ({ index, label: mode })) },
 ]
 
+/** The keys the profile being edited sets itself; none while the default rules are edited. */
+const ownKeys = computed(() => new Set(appKeys.all.filter((rule) => rule.inherited === false).map((rule) => rule.index)))
+
+/** What marks the mat with the profile being edited — its color, along its edge; nothing for the default rules. */
+const tone = computed(() => (editingProfile.value ? { 'is-profile': true, [`profile-${profileColor(editingProfile.value)}`]: true } : {}))
+
 const mapping = computed(() => KEY_DEFS.map(({ index }) => {
   const binding = board.bindings[index]
   const rule = keyRuleFor(index)
@@ -79,6 +89,10 @@ const mapping = computed(() => KEY_DEFS.map(({ index }) => {
     note: info.note,
     known,
     changed: known && !isFactoryKey(index, binding, keysFor(board.mode)),
+    /** Set by the profile being edited itself, not taken from the default rules. */
+    own: ownKeys.value.has(index),
+    /** One of the default rules' settings, followed as it is changed there. */
+    inherited: rule?.inherited === true,
     unmapped,
   }
 }))
@@ -86,10 +100,10 @@ const mapping = computed(() => KEY_DEFS.map(({ index }) => {
 const spoken = (index: number, label = keyName(index)) =>
   `${label}，${mapping.value[index].title}`
 
-const light = (index: number) => ({ 'is-changed': mapping.value[index].changed })
+const light = (index: number) => ({ 'is-changed': mapping.value[index].changed, 'is-own': mapping.value[index].own })
 
 function editKey(index: number, event: MouseEvent) {
-  void openEditor({ kind: 'binding', index }, event.currentTarget)
+  void openEditor(keyEditor(index), event.currentTarget)
 }
 
 function flip(showMappings: boolean) {
@@ -193,11 +207,12 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section class="block" aria-label="键盘">
+  <section class="block" :class="tone" aria-label="键盘">
     <div class="labels">
       <span class="legend">
-        <span><i class="swatch" />出厂</span>
-        <span><i class="swatch is-changed" />已改</span>
+        <span :title="editingProfile ? '沿用默认方案：没有改过' : undefined"><i class="swatch" />出厂</span>
+        <span :title="editingProfile ? '沿用默认方案：在默认方案里改过' : undefined"><i class="swatch is-changed" />已改</span>
+        <span v-if="editingProfile" title="这个方案自己的设置，别的方案里不受影响"><i class="swatch is-own" />专属</span>
         <span><Icon name="minus-circle" :size="13" />未映射</span>
       </span>
       <div class="face-switch" role="group" aria-label="面板视图">
@@ -205,11 +220,14 @@ onBeforeUnmount(() => {
         <button type="button" :aria-pressed="flipped" @click="flip(true)">映射</button>
       </div>
       <div class="tools">
-        <button class="btn chord-button" type="button" @click="openEditor({ kind: 'chords' }, $event.currentTarget)">
+        <ProfilePicker v-if="profiles.length > 0" />
+        <button class="btn chord-button" type="button" @click="openEditor(chordEditor(), $event.currentTarget)">
           <span aria-hidden="true">⌘</span>
           组合键 <span class="chord-count" :title="board.mode ? board.mode + ' 档组合键' : '全部组合键'">{{ chordCount(board.mode) }}</span>
         </button>
         <OverflowMenu label="键盘选项" v-slot="{ close }">
+          <button type="button" @click="close(); openEditor(profileEditor(), $event.currentTarget)">管理应用方案…</button>
+          <hr />
           <button
             type="button"
             :disabled="board.busy || !board.connection || !!board.conflict"
@@ -352,6 +370,7 @@ onBeforeUnmount(() => {
                 'area' in key ? `map-area-${key.area}` : '',
                 {
                   'is-changed': mapping[key.index].changed,
+                  'is-own': mapping[key.index].own,
                   'is-selected': board.selectedKey === key.index,
                   'is-virtual-turn': key.index < 2,
                   'is-current': group.kind === 'dial' && board.mode === key.label,
@@ -364,7 +383,12 @@ onBeforeUnmount(() => {
               @click="editKey(key.index, $event)"
             >
               <span class="map-label">
-                {{ key.label }}
+                <span class="map-name">
+                  {{ key.label }}
+                  <!-- In a profile: what it sets itself against what it takes from the default rules. -->
+                  <em v-if="mapping[key.index].own" class="map-tag is-own">专属</em>
+                  <em v-else-if="mapping[key.index].inherited" class="map-tag">继承</em>
+                </span>
                 <Icon v-if="mapping[key.index].unmapped" name="minus-circle" :size="12" />
                 <i v-else-if="mapping[key.index].known" class="map-led" />
               </span>
@@ -390,10 +414,21 @@ onBeforeUnmount(() => {
   --columns: minmax(0, 290fr) minmax(0, 500fr) minmax(0, 170fr);
   --col-gap: 22px;
   --board-height: 234px;
+  --edge: var(--band-edge);
   padding: 0 16px 12px;
   border-radius: 26px;
   background: var(--band);
-  box-shadow: inset 0 1px 2px var(--band-edge), inset 0 0 0 1px var(--band-edge);
+  box-shadow: inset 0 1px 2px var(--band-edge), inset 0 0 0 1px var(--edge);
+}
+
+/*
+ * While a profile is edited, the mat is washed in its color and its edge is a
+ * thin line of it, as its name is on the home page: a profile is being edited
+ * is then seen from the corner of the eye, without reading which one.
+ */
+.block.is-profile {
+  --edge: var(--profile-color);
+  background: color-mix(in srgb, var(--profile-color) 9%, var(--band));
 }
 
 /* The mat's upper edge: the legend on the left, the whole-board reset on the right. */
@@ -489,6 +524,11 @@ onBeforeUnmount(() => {
 .swatch.is-changed::after {
   background: var(--board-led-changed);
   box-shadow: 0 0 3px rgb(255 180 58 / 70%);
+}
+
+.swatch.is-own::after {
+  background: var(--board-led-own);
+  box-shadow: 0 0 3px rgb(108 184 255 / 70%);
 }
 
 /* ----- the plate -------------------------------------------------------------- */
@@ -670,8 +710,19 @@ onBeforeUnmount(() => {
   letter-spacing: .075em;
   text-transform: uppercase;
 }
-.map-led { width: 5px; height: 5px; border-radius: 50%; background: var(--board-led); }
+.map-name { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.map-tag {
+  margin-left: 4px;
+  font-style: normal;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+  color: #9a9c9c;
+}
+.map-tag.is-own { color: var(--board-led-own); }
+.map-led { width: 5px; height: 5px; border-radius: 50%; background: var(--board-led); flex: none; }
 .is-changed .map-led { background: var(--board-led-changed); box-shadow: 0 0 6px rgb(255 180 58 / 55%); }
+.is-own .map-led { background: var(--board-led-own); box-shadow: 0 0 6px rgb(108 184 255 / 55%); }
 .screw {
   position: absolute;
   width: 8px; height: 8px;
@@ -716,6 +767,12 @@ onBeforeUnmount(() => {
   box-shadow: 0 0 6px 1px rgb(255 180 58 / 45%);
 }
 
+/* The light of what the profile being edited sets itself. */
+.led.is-own {
+  background: var(--board-led-own);
+  box-shadow: 0 0 6px 1px rgb(108 184 255 / 45%);
+}
+
 /* The control whose settings are open. */
 .is-selected {
   outline: 2px solid var(--cap-legend);
@@ -747,6 +804,11 @@ onBeforeUnmount(() => {
 .cap.is-pressed .led.is-changed,
 .knob.is-pressed .led.is-changed {
   box-shadow: 0 0 5px 2px #ffb43acc, 0 0 13px 3px #ffc061b3;
+}
+
+.cap.is-pressed .led.is-own,
+.knob.is-pressed .led.is-own {
+  box-shadow: 0 0 5px 2px #6cb8ffcc, 0 0 13px 3px #80c1ffb3;
 }
 
 /* ----- knob ------------------------------------------------------------------- */

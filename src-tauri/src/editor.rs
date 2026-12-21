@@ -13,6 +13,7 @@ pub const WINDOW: &str = "configuration";
 pub enum Configuration {
     Binding,
     Chords,
+    Profiles,
 }
 
 #[tauri::command]
@@ -36,6 +37,8 @@ fn open(parent: &WebviewWindow, kind: Configuration) -> tauri::Result<()> {
     let (title, width, height, min_width): (&str, f64, f64, f64) = match kind {
         Configuration::Binding => ("按键设置", 720.0, 740.0, 560.0),
         Configuration::Chords => ("组合键", 840.0, 780.0, 690.0),
+        // The list on the left, the apps and their icons on the right.
+        Configuration::Profiles => ("应用方案", 800.0, 560.0, 640.0),
     };
     let monitor = parent.current_monitor()?.or(parent.primary_monitor()?);
     let (width, height, min_width, min_height) = monitor.as_ref().map_or(

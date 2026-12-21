@@ -21,6 +21,13 @@ pub struct KeyboardApp {
     pub name: String,
 }
 
+/// The app bundle at `path`: its identifier (`None` for one without), and the
+/// name a person knows it by. `None` when there is no app there.
+#[cfg(target_os = "macos")]
+pub(crate) fn bundle(path: &str) -> Option<(Option<String>, String)> {
+    imp::bundle(path)
+}
+
 /// Keyboard apps that are open right now, by process: ReAI's own and
 /// anything that has the board's HID device open.
 #[cfg(not(target_os = "macos"))]
@@ -101,6 +108,8 @@ mod imp {
         ) -> CfType;
         fn CFBundleCreate(allocator: CfAllocator, bundle_url: CfType) -> CfType;
         fn CFBundleGetIdentifier(bundle: CfType) -> CfString;
+        /// (The answer can be anything; an app's name is a `CFStringRef`.)
+        fn CFBundleGetValueForInfoDictionaryKey(bundle: CfType, key: CfString) -> CfType;
     }
 
     #[link(name = "IOKit", kind = "framework")]
@@ -357,6 +366,37 @@ mod imp {
         id
     }
 
+    /// The app bundle at `path`: its identifier (`None` for one without), and
+    /// the name a person knows it by. `None` when there is no app there.
+    pub fn bundle(path: &str) -> Option<(Option<String>, String)> {
+        if !path.ends_with(".app") {
+            return None;
+        }
+        let path = CString::new(path).ok()?;
+        unsafe {
+            let url = OwnedCf(CFURLCreateFromFileSystemRepresentation(
+                kCFAllocatorDefault,
+                path.as_ptr().cast(),
+                path.as_bytes().len() as CfIndex,
+                1,
+            ));
+            if url.0.is_null() {
+                return None;
+            }
+            let opened = OwnedCf(CFBundleCreate(kCFAllocatorDefault, url.0));
+            if opened.0.is_null() {
+                return None;
+            }
+            // Borrowed from the bundle: copied out before the bundle is released.
+            let identifier = cf_to_string(CFBundleGetIdentifier(opened.0));
+            let name = ["CFBundleDisplayName", "CFBundleName"].into_iter().find_map(|key| {
+                let key = OwnedCf(cf_string(key));
+                cf_to_string(CFBundleGetValueForInfoDictionaryKey(opened.0, key.0))
+            });
+            Some((identifier, name.unwrap_or_else(|| app_name(path.to_str().unwrap_or("")).to_string())))
+        }
+    }
+
     fn read_bundle_identifier(bundle: &str) -> Option<String> {
         let path = CString::new(bundle).ok()?;
         unsafe {
@@ -433,6 +473,16 @@ mod imp {
             assert_eq!(app_bundle(path), Some("/Applications/ReAI Board Light.app"));
             assert_eq!(app_name("/Applications/ReAI Board Light.app"), "ReAI Board Light");
             assert_eq!(app_bundle("/usr/libexec/logd"), None);
+        }
+
+        #[test]
+        fn knows_an_app_by_its_identifier_and_its_name() {
+            let (identifier, name) = super::super::bundle("/System/Library/CoreServices/Finder.app").expect("the Finder is an app");
+            assert_eq!(identifier.as_deref(), Some("com.apple.finder"));
+            assert!(!name.is_empty());
+            // Whatever its name says, a folder is no app.
+            assert!(super::super::bundle("/System/Library").is_none());
+            assert!(super::super::bundle("/System/Library/CoreServices/Finder.app/Contents/MacOS/Finder").is_none());
         }
 
         #[test]

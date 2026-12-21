@@ -5,12 +5,15 @@ import Icon from './Icon.vue'
 import KeycapRow from './KeycapRow.vue'
 import SelectionHint from './SelectionHint.vue'
 import MediaPicker from './MediaPicker.vue'
+import ProfileBadge from './ProfileBadge.vue'
+import ScrollPicker from './ScrollPicker.vue'
 import ShortcutPicker from './ShortcutPicker.vue'
 import { useMoreBelow } from '../composables/useMoreBelow'
 import { askConfirm } from '../composables/useConfirm'
 import type { BoardMode } from '../device/types'
 import {
   CHORD_MAX_HELD,
+  CHORD_MODES,
   HOLDABLE_KEYS,
   TRIGGER_KEYS,
   canHold,
@@ -18,26 +21,33 @@ import {
   checkChord,
   describeTrigger,
   isFnAlone,
+  isOff,
   keyName,
   mediaAction,
+  sameAction,
+  sameKeys,
+  scrollAction,
   shortcutAction,
   shortcutIsComplete,
   soloBehavior,
+  turnDirection,
   visibleToApp,
   type AppAction,
   type ChordProblem,
+  type ScrollDirection,
+  type ScrollSpeed,
+  type ScrollTarget,
   type SoloBehavior,
 } from '../device/protocol'
 import { board } from '../stores/board'
-import { keysFor, chords, keyRuleFor, newChordId } from '../stores/rules'
-import { editorEntry } from '../stores/editor'
+import { chords, defaultHasChord, keyRuleFor, keysFor } from '../stores/rules'
+import { editorEntry, editorProfile, editorProfileId, editorProfileName } from '../stores/editor'
 
 const props = defineProps<{ id: string | null }>()
-const emit = defineEmits<{ saved: [id: string]; removed: []; cancel: [] }>()
+const emit = defineEmits<{ saved: [modes: BoardMode[], switchedOff: boolean]; removed: [message: string]; cancel: [] }>()
 const saving = ref(false)
-const draftId = ref(newChordId())
 
-type Tab = 'shortcut' | 'media' | 'selection'
+type Tab = 'shortcut' | 'media' | 'selection' | 'scroll'
 
 const draft = reactive({
   held: [] as number[],
@@ -47,20 +57,46 @@ const draft = reactive({
   mods: 0,
   usage: null as number | null,
   mediaValue: null as number | null,
-  modes: null as BoardMode[] | null,
+  scrollDirection: 'down' as ScrollDirection,
+  scrollTarget: 'window' as ScrollTarget,
+  scrollSpeed: 'normal' as ScrollSpeed,
+  /** The dial positions it is saved for; each gets a rule of its own. */
+  modes: [] as BoardMode[],
   recording: false,
 })
 
-const editing = computed(() => chords.all.find((rule) => rule.id === props.id) ?? null)
+const opened = computed(() => chords.all.find((rule) => rule.id === props.id) ?? null)
+
+/**
+ * The chord opened, wherever it is the same: these keys doing this in every
+ * position it does. Saving speaks for all of them — unticking a position
+ * takes it out of there — which is what "所有档位" has become.
+ */
+const group = computed(() => {
+  const rule = opened.value
+  return rule ? chords.all.filter((other) => sameKeys(other, rule) && sameAction(other.action, rule.action)) : []
+})
+
+/** The name of the profile this editor saves to, as the hints say it; '' for the default rules. */
+const profileName = computed(() => editorProfileName.value ?? '')
+const inProfile = computed(() => editorProfileId.value !== null)
+/** The chord being edited comes from the default rules, in some position: saving makes it the profile's own there. */
+const inherited = computed(() => group.value.some((rule) => rule.inherited === true))
+/** ... or the profile set it itself, in some position. */
+const own = computed(() => group.value.some((rule) => rule.inherited === false))
+/** ... or switched it off: it is here only to hold the default rules' chord back. */
+const off = computed(() => opened.value !== null && isOff(opened.value.action))
+/** The default rules have a chord made this way: "恢复继承" has something to give back. */
+const overDefault = computed(() => inProfile.value && opened.value !== null && defaultHasChord(opened.value))
 
 const recordHint = ref('')
-const scope = computed(() => draft.modes?.[0] ?? null)
+/** The position the hints about the keys go by: the one being saved for, or where the dial is now. */
+const scope = computed(() => (draft.modes.length === 1 ? draft.modes[0] : (board.mode ?? null)))
 
 // Re-seed the editor from the rule whenever the sheet opens for one.
 watch(
   () => props.id,
   () => {
-    draftId.value = props.id ?? newChordId()
     draft.held = []
     draft.trigger = null
     draft.tab = 'shortcut'
@@ -68,14 +104,18 @@ watch(
     draft.usage = null
     draft.holdSelection = false
     draft.mediaValue = null
-    draft.modes = board.mode ? [board.mode] : null
+    draft.scrollTarget = 'window'
+    draft.scrollSpeed = 'normal'
+    draft.modes = board.mode ? [board.mode] : [...CHORD_MODES]
     draft.recording = false
     recordHint.value = ''
-    const rule = editing.value
+    const rule = opened.value
     if (!rule) return
     draft.held = [...rule.held]
     draft.trigger = rule.trigger
-    draft.modes = rule.modes ? [...rule.modes] : null
+    draft.scrollDirection = turnDirection(rule.trigger)
+    // Every position this chord is the same in, in the dial's order.
+    draft.modes = CHORD_MODES.filter((mode) => group.value.some((other) => other.mode === mode))
     if (rule.action.kind === 'shortcut') {
       draft.tab = 'shortcut'
       draft.mods = rule.action.mods
@@ -84,10 +124,16 @@ watch(
     } else if (rule.action.kind === 'toggle_selection' || rule.action.kind === 'hold_selection') {
       draft.holdSelection = rule.action.kind === 'hold_selection'
       draft.tab = 'selection'
+    } else if (rule.action.kind === 'scroll') {
+      draft.tab = 'scroll'
+      draft.scrollDirection = rule.action.direction
+      draft.scrollTarget = rule.action.target
+      draft.scrollSpeed = rule.action.speed
     } else if (rule.action.kind === 'media') {
       draft.tab = 'media'
       draft.mediaValue = rule.action.usage
     } else {
+      // Switched off: nothing does. Something has to be picked to switch it back on.
       draft.tab = 'shortcut'
     }
   },
@@ -97,7 +143,8 @@ watch(
 const problems = computed<ChordProblem[]>(() =>
   checkChord(
     { held: draft.held, trigger: draft.trigger, modes: draft.modes },
-    chords.all.filter((rule) => rule.id !== draftId.value),
+    // Not the chord's own rules, nor one switched off: saving takes its place.
+    chords.all.filter((rule) => !group.value.includes(rule) && !isOff(rule.action)),
     board.bindings,
     keysFor(scope.value),
   ),
@@ -106,9 +153,32 @@ const errors = computed(() => problems.value.filter((problem) => problem.kind ==
 const canHoldSelection = computed(() => draft.trigger !== null && canHold(draft.trigger))
 const hasAction = computed(() => {
   if (draft.tab === 'selection') return !draft.holdSelection || canHoldSelection.value
+  // A scroll is whole as it stands: every choice has one made.
+  if (draft.tab === 'scroll') return true
   return draft.tab === 'shortcut' ? shortcutIsComplete(draft.mods, draft.usage) : draft.mediaValue !== null
 })
-const canSave = computed(() => errors.value.length === 0 && hasAction.value)
+const canSave = computed(() => errors.value.length === 0 && hasAction.value && draft.modes.length > 0)
+
+/**
+ * A scroll reads on the way the knob is turned: the left turn up the page,
+ * the right turn down it. So the direction follows the trigger while a scroll
+ * is what is being picked — until the chord is one already, and says its own.
+ */
+function pickTab(tab: Tab) {
+  if (tab === 'scroll' && draft.tab !== 'scroll' && opened.value?.action.kind !== 'scroll') {
+    draft.scrollDirection = turnDirection(draft.trigger ?? 1)
+  }
+  draft.tab = tab
+}
+
+// As it happens, not a moment later: the chord being re-seeded names its own way before it turns the tab to scrolling.
+watch(
+  () => draft.trigger,
+  (trigger) => {
+    if (draft.tab === 'scroll' && trigger !== null) draft.scrollDirection = turnDirection(trigger)
+  },
+  { flush: 'sync' },
+)
 
 /** A key that is the Mac's `fn` key: held, it holds `fn` down, so it is no chord's key. */
 const isFnKey = (index: number) => {
@@ -222,6 +292,7 @@ function onArrived(index: number, now: number) {
 
 function draftAction(): AppAction {
   if (draft.tab === 'selection') return draft.holdSelection ? { kind: 'hold_selection' } : { kind: 'toggle_selection' }
+  if (draft.tab === 'scroll') return scrollAction(draft.scrollDirection, draft.scrollTarget, draft.scrollSpeed)
   return draft.tab === 'shortcut' ? shortcutAction(draft.mods, draft.usage ?? 0) : mediaAction(draft.mediaValue ?? 0)
 }
 
@@ -229,36 +300,65 @@ async function save() {
   if (!canSave.value || draft.trigger === null || saving.value) return
   saving.value = true
   try {
-    const id = draftId.value
-    const ok = await editorEntry({
-      kind: 'save-chord',
-      rule: {
-        id,
-        held: [...draft.held],
-        trigger: draft.trigger,
-        action: draftAction(),
-        modes: draft.modes,
-      },
+    // What is picked goes to every position ticked, and to no other: there the chord as it was goes.
+    const rule = opened.value
+    const before = rule ? { held: rule.held, trigger: rule.trigger, action: rule.action } : null
+    const modes = [...draft.modes]
+    const result = await editorEntry<{ switchedOff: boolean }>({
+      kind: 'set-chord',
+      before,
+      after: { held: [...draft.held], trigger: draft.trigger, action: draftAction(), modes },
+      profile: editorProfileId.value,
     })
-    if (ok) emit('saved', id)
+    if (result) emit('saved', modes, result.switchedOff)
   } finally {
     saving.value = false
   }
 }
 
+/**
+ * Takes the chord away. In the default rules that is the end of it; in an
+ * application profile it is switched off where the default rules have it —
+ * it stays in the list as switched off, and "恢复继承" brings it back.
+ */
 async function remove() {
-  const rule = editing.value
+  const rule = opened.value
   if (!rule || saving.value) return
-  const ok = await askConfirm({
-    title: '删除这个组合？',
-    body: `${describeTrigger(rule.held, rule.trigger)} 的组合会从列表里去掉。`,
-    okText: '删除',
-    danger: true,
-  })
+  const trigger = describeTrigger(rule.held, rule.trigger)
+  const ok = await askConfirm(
+    inProfile.value
+      ? {
+          title: `在「${profileName.value}」里关掉这个组合？`,
+          body: `${trigger} 在这个方案里不再生效，默认方案里不变；之后可以「恢复继承」。`,
+          okText: '关掉',
+          danger: true,
+        }
+      : { title: '删除这个组合？', body: `${trigger} 的组合会从列表里去掉。`, okText: '删除', danger: true },
+  )
   if (!ok) return
   saving.value = true
   try {
-    if (await editorEntry({ kind: 'remove-chord', id: rule.id })) emit('removed')
+    const result = await editorEntry<{ switchedOff: boolean }>({
+      kind: 'set-chord',
+      before: { held: rule.held, trigger: rule.trigger, action: rule.action },
+      after: null,
+      profile: editorProfileId.value,
+    })
+    if (result) emit('removed', result.switchedOff ? `已在「${profileName.value}」里关掉` : '已删除组合键')
+  } finally {
+    saving.value = false
+  }
+}
+
+/** Takes the profile's own say on these keys away, in every position: the default rules' chord is back. */
+async function restoreInherited() {
+  const rule = opened.value
+  if (!rule || saving.value) return
+  saving.value = true
+  try {
+    if (await editorEntry({ kind: 'restore-chord', keys: { held: rule.held, trigger: rule.trigger }, profile: editorProfileId.value ?? '' })) {
+      emit('removed', '已恢复继承')
+    }
   } finally {
     saving.value = false
   }
@@ -269,8 +369,8 @@ function pickMedia(value: number) {
 }
 
 function tryIt() {
-  const rule = editing.value
-  if (rule) void editorEntry({ kind: 'test-chord', held: rule.held, trigger: rule.trigger })
+  const rule = opened.value
+  if (rule) void editorEntry({ kind: 'test-chord', held: rule.held, trigger: rule.trigger, profile: editorProfileId.value })
 }
 
 const bodyEl = ref<HTMLElement | null>(null)
@@ -280,12 +380,16 @@ const { moreBelow, update: updateMoreBelow } = useMoreBelow(bodyEl, () => [props
 <template>
   <header class="sheet-head">
     <button class="back" :disabled="saving" type="button" @click="emit('cancel')"><Icon name="chevron" :size="16" />组合键</button>
-    <h2>{{ editing ? '编辑组合键' : '添加组合键' }}</h2>
+    <h2>
+      {{ opened ? '编辑组合键' : '添加组合键' }}
+      <!-- Whose settings these are, in the profile's color as on the home page; the header never scrolls away. -->
+      <ProfileBadge :profile="editorProfile" note="默认方案" />
+    </h2>
   </header>
 
   <div class="sheet-body-wrap" :class="{ 'more-below': moreBelow }">
     <div ref="bodyEl" class="sheet-body" @scroll.passive="updateMoreBelow" @toggle.capture="updateMoreBelow">
-      <ModeScope :modes="draft.modes" @pick="draft.modes = $event ? [$event] : null" />
+      <ModeScope :modes="draft.modes" multi @modes="draft.modes = $event" />
       <section class="sheet-group">
         <h3 class="sheet-group-label">怎么触发</h3>
         <div
@@ -356,6 +460,13 @@ const { moreBelow, update: updateMoreBelow } = useMoreBelow(bodyEl, () => [props
           </button>
         </div>
 
+        <p v-if="inherited" class="sheet-hint profile-note">
+          这个组合继承自默认方案。保存后，勾选的档位都成为「{{ profileName }}」的专属设置；没勾选的档位在这里关掉。默认方案里同样的按键不变。
+        </p>
+        <p v-else-if="inProfile && own" class="sheet-hint profile-note">
+          <template v-if="off">这个组合在「{{ profileName }}」里已关掉，不生效。选好动作、勾上档位再保存，它就回来；「恢复继承」也可以。</template>
+          <template v-else>这是「{{ profileName }}」的专属设置，取代了默认方案里同样的按键。「恢复继承」会去掉它，默认方案的组合重新生效。</template>
+        </p>
         <ul v-if="problems.length > 0" class="problems">
           <li v-for="problem in problems" :key="problem.kind + problem.message" :class="problem.kind">
             {{ problem.kind === 'warning' ? '注意：' : '' }}{{ problem.message }}
@@ -402,6 +513,15 @@ const { moreBelow, update: updateMoreBelow } = useMoreBelow(bodyEl, () => [props
             >
               选择
             </button>
+            <button
+              class="sheet-segment-btn"
+              :class="{ active: draft.tab === 'scroll' }"
+              :aria-pressed="draft.tab === 'scroll'"
+              type="button"
+              @click="pickTab('scroll')"
+            >
+              滚动
+            </button>
           </div>
         </div>
         <div class="sheet-group-body">
@@ -414,6 +534,12 @@ const { moreBelow, update: updateMoreBelow } = useMoreBelow(bodyEl, () => [props
             allow-fn
           />
           <SelectionHint v-else-if="draft.tab === 'selection'" v-model:hold="draft.holdSelection" :can-hold="canHoldSelection" chord />
+          <ScrollPicker
+            v-else-if="draft.tab === 'scroll'"
+            v-model:direction="draft.scrollDirection"
+            v-model:target="draft.scrollTarget"
+            v-model:speed="draft.scrollSpeed"
+          />
           <MediaPicker v-else :selected="draft.mediaValue" hint="由本应用在电脑上发出，和键盘上的媒体键效果一样。" @pick="pickMedia" />
         </div>
       </section>
@@ -423,18 +549,29 @@ const { moreBelow, update: updateMoreBelow } = useMoreBelow(bodyEl, () => [props
   </div>
 
   <footer class="sheet-foot">
-    <button class="btn btn-primary" :disabled="!canSave || saving" type="button" @click="save">保存</button>
-    <button v-if="editing && board.access !== null && editing.action.kind !== 'toggle_selection' && editing.action.kind !== 'hold_selection'" class="btn" type="button" :disabled="saving" @click="tryIt">试一下</button>
+    <button class="btn btn-primary" :disabled="!canSave || saving" type="button" :title="`保存到${editorProfile?.name ?? '默认方案'}`" @click="save">
+      保存到<span class="save-target">{{ editorProfile?.name ?? '默认方案' }}</span>
+    </button>
+    <button v-if="opened && board.access !== null && !off && opened.action.kind !== 'toggle_selection' && opened.action.kind !== 'hold_selection'" class="btn" type="button" :disabled="saving" @click="tryIt">试一下</button>
     <div class="will-send">
-      <span class="will-send-label">将按出</span>
+      <span class="will-send-label">{{ draft.tab === 'scroll' ? '将执行' : '将按出' }}</span>
       <KeycapRow :action="hasAction ? draftAction() : undefined" />
     </div>
-    <button v-if="editing" class="sheet-link is-danger" type="button" :disabled="saving" @click="remove">删除</button>
+    <button v-if="overDefault && own" class="sheet-link" type="button" :disabled="saving" title="去掉这个方案的专属设置，默认方案的组合重新生效" @click="restoreInherited">恢复继承</button>
+    <!-- In a profile a chord taken from the default rules cannot simply be deleted: it is switched off there. -->
+    <button v-else-if="opened && !off" class="sheet-link is-danger" type="button" :disabled="saving" @click="remove">{{ inProfile && !own ? '关掉' : '删除' }}</button>
     <button class="sheet-link" type="button" :disabled="saving" @click="emit('cancel')">取消</button>
   </footer>
 </template>
 
 <style scoped>
+/* The sheet's name, then whose settings these are, side by side. */
+.sheet-head h2 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
 .back { display: flex; align-items: center; gap: 4px; color: var(--text-2); font-size: 14px; }
 .back :deep(svg) { transform: rotate(180deg); }
 .back:hover { color: var(--accent-text); }
@@ -525,5 +662,9 @@ const { moreBelow, update: updateMoreBelow } = useMoreBelow(bodyEl, () => [props
 
 .sheet-link.is-danger {
   color: var(--danger);
+}
+
+.profile-note {
+  margin-top: 14px;
 }
 </style>

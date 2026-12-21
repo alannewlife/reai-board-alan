@@ -85,13 +85,15 @@ function onEvent(event: BridgeEvent) {
       break
     case 'executed': {
       if (event.error === null) {
-        showToast(`已按出 ${describeAction(event.action)}`, 'info', 1600, true)
+        // A scroll is not pressed so much as done: "已向上滚动" reads better than "已按出 向上滚动".
+        const what = describeAction(event.action)
+        showToast(event.action.kind === 'scroll' ? `已${what}` : `已按出 ${what}`, 'info', 1600, true)
         break
       }
       // The usual reason is a missing permission; say so in the window's words.
       void refreshAccess().then(() => {
         const reason = board.access === false ? ACCESS_HINT : event.error
-        showToast(`没有按出来：${reason}`, 'error', undefined, true)
+        showToast(`没有${event.action.kind === 'scroll' ? '滚动' : '按出来'}：${reason}`, 'error', undefined, true)
       })
       break
     }
@@ -194,10 +196,14 @@ export async function pressNow(action: AppAction): Promise<void> {
   }
 }
 
-/** Plays a chord as if the keyboard had sent it; the app answers as it would for real. */
-export async function tryChord(held: number[], trigger: number): Promise<void> {
+/**
+ * Plays a chord through the rules of the profile being edited — the one it
+ * will be saved to — as if the keyboard had sent it; the app answers as it
+ * would for real.
+ */
+export async function tryChord(held: number[], trigger: number, profile: string | null = null): Promise<void> {
   try {
-    await bridge?.simulateChord(held, trigger)
+    await bridge?.simulateChord(held, trigger, profile)
   } catch (error) {
     showToast(`试不了：${describeError(error)}`, 'error')
   }

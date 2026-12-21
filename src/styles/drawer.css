@@ -33,6 +33,18 @@
   height: min(100%, 780px);
 }
 
+/* The application profiles: wide enough for the list and the apps beside each other, and no taller than it takes. */
+.sheet-panel.is-profiles {
+  width: min(100%, 800px);
+  height: min(100%, 560px);
+}
+
+/* Somewhere to write: the one place in the app that takes typing other than shortcuts. */
+.sheet-panel input {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
 .configuration.is-native { padding: 0; }
 .configuration.is-native .sheet-panel {
   width: 100%;
@@ -127,6 +139,28 @@
   align-items: center;
   gap: 10px;
   overflow: hidden;
+  /* A container of its own: what it shows depends on how much of it there is (below). */
+  container-type: inline-size;
+}
+
+/*
+ * With less room than its label takes, what "保存" will send is left out
+ * altogether rather than cut to a sliver — in a narrow sheet, under a long
+ * profile's name. The warning beside it is never left out.
+ */
+@container (max-width: 72px) {
+  .will-send-label,
+  .will-send > .row {
+    display: none;
+  }
+}
+
+/* In "保存到…": where it saves. A long name is cut short, not the button made wide. */
+.save-target {
+  max-width: 120px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .will-send-label {

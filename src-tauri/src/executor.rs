@@ -1,7 +1,7 @@
 //! Presses keys on this Mac for the keyboard. The board sends a plain key by
-//! itself; what it cannot send — chords, and `fn` — Alan presses here. macOS
-//! lets only an app the user trusted do that (System Settings → Privacy &
-//! Security → Accessibility).
+//! itself; what it cannot send — chords, `fn`, and the scrolling a knob is
+//! turned for — Alan presses here. macOS lets only an app the user trusted do
+//! that (System Settings → Privacy & Security → Accessibility).
 
 /// What is missing when Alan is not (yet) trusted to press keys.
 pub const NO_ACCESS: &str = "需要「辅助功能」权限：在 系统设置 → 隐私与安全性 → 辅助功能 里允许本应用";
@@ -20,11 +20,14 @@ mod platform {
     use std::time::Duration;
 
     use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType};
-    use objc2_core_foundation::{CFBoolean, CFDictionary, CFRetained, CFString};
-    use objc2_core_graphics::{CGEvent, CGEventField, CGEventFlags, CGEventSource, CGEventSourceStateID, CGEventTapLocation, CGKeyCode};
+    use objc2_core_foundation::{CFBoolean, CFDictionary, CFRetained, CGPoint, CGRect, CFString};
+    use objc2_core_graphics::{
+        CGError, CGEvent, CGEventField, CGEventFlags, CGScrollEventUnit, CGEventSource, CGEventSourceStateID, CGEventTapLocation, CGKeyCode, CGWarpMouseCursorPosition,
+    };
     use objc2_foundation::NSPoint;
 
-    use crate::rules::{Action, FN};
+    use crate::{anchor, apps};
+    use crate::rules::{Action, FN, ScrollDirection, ScrollSpeed, ScrollTarget};
 
     #[link(name = "ApplicationServices", kind = "framework")]
     extern "C" {
@@ -169,7 +172,8 @@ mod platform {
     }
 
     /// HID modifier bit → the key that presses it and the flag it raises.
-    /// In the order a hand would put them down; `fn` comes last.
+    /// In the order a hand would put them down; `fn` comes last. `keys_of`
+    /// then moves Option after everything else.
     const MODIFIERS: [(u16, CGKeyCode, CGEventFlags); 9] = [
         (0x01, 0x3B, CGEventFlags::MaskControl),
         (0x02, 0x38, CGEventFlags::MaskShift),
@@ -271,6 +275,10 @@ mod platform {
         if action.is_fn_alone() {
             return fn_tap();
         }
+        // One turn, over at once: nothing goes down, so there is nothing to let up.
+        if let Action::Scroll { direction, target, speed } = action {
+            return scroll(direction, target, speed);
+        }
         // Down and up through the same bookkeeping as a held key, so that a
         // modifier another press still holds is not let up here.
         press(&action, None)?;
@@ -355,10 +363,19 @@ mod platform {
             let _ = send(&undo);
             return Err(error);
         }
-        if let Action::Media { usage } = action {
-            media_key(*usage, true)?;
+        instant(action)
+    }
+
+    /// What a press does at once, besides any key it puts down: a media key,
+    /// which travels as an event of its own, and a scroll, which is a whole
+    /// wheel turn every time — so a key held down goes on scrolling, the way a
+    /// held key repeats. Nothing for an ordinary shortcut.
+    fn instant(action: &Action) -> Result<(), String> {
+        match *action {
+            Action::Media { usage } => media_key(usage, true),
+            Action::Scroll { direction, target, speed } => scroll(direction, target, speed),
+            _ => Ok(()),
         }
-        Ok(())
     }
 
     /// One press's keys come up: the newest press that put them down.
@@ -391,9 +408,8 @@ mod platform {
                     log::warn!("could not repeat {action:?}: {error}");
                     return;
                 }
-                if let Action::Media { usage } = action {
-                    let _ = media_key(usage, true);
-                }
+                // A media key or a scroll has no key to put down again: the whole of it goes.
+                let _ = instant(&action);
             }
             sleep(again);
         }
@@ -482,14 +498,20 @@ mod platform {
     /// repeating is off.
     fn repeat_times() -> Option<(Duration, Duration)> {
         let setting = |name: &str| {
-            let name = CFString::from_str(name);
-            // SAFETY: the key is Alan's CFString, the domain the global one; the value is let go here.
-            let value = Owned(unsafe { CFPreferencesCopyAppValue(CFRetained::as_ptr(&name).cast().as_ptr(), kCFPreferencesAnyApplication as *const c_void) });
+            let value = global_setting(name);
             let mut steps = 0.0;
             // SAFETY: asked for a double, into a double.
             (!value.0.is_null() && unsafe { CFNumberGetValue(value.0, 6, &mut steps as *mut f64 as *mut c_void) }).then_some(steps)
         };
         repeat_from(setting("InitialKeyRepeat"), setting("KeyRepeat"))
+    }
+
+    /// A setting macOS keeps for every app, as the System Settings panes write
+    /// them; nothing kept is a null, which is `Owned` without an object.
+    fn global_setting(name: &str) -> Owned {
+        let name = CFString::from_str(name);
+        // SAFETY: the key is Alan's CFString, the domain the global one; the value is let go with the `Owned`.
+        Owned(unsafe { CFPreferencesCopyAppValue(CFRetained::as_ptr(&name).cast().as_ptr(), kCFPreferencesAnyApplication as *const c_void) })
     }
 
     /// The two settings, in their 15 ms steps, as the two waits. "Off" is
@@ -525,16 +547,25 @@ mod platform {
             true
         }
 
-        /// What an action presses on a Mac keyboard: its modifiers in the
-        /// order a hand puts them down, each with the flag it raises, then the
+        /// What an action presses on a Mac keyboard: its modifiers, then the
         /// one key. A media key is none of these: it travels as an event of its own.
+        ///
+        /// Option goes down last and comes up first, the other modifiers being
+        /// down around it. Put down first, it is pressed on its own — which is
+        /// all a double tap of Option is to anything watching for one, as
+        /// WeCom (企业微信) does to open its assistant: two ⌘⌥ presses close
+        /// together read as one, and the assistant opens over what was being
+        /// done. With ⌘ already down as ⌥ goes down, it is no tap of Option at
+        /// all. Option with nothing else to go first still looks like what it is.
         fn keys_of(action: &Action) -> Result<(Vec<(CGKeyCode, CGEventFlags)>, Option<CGKeyCode>), String> {
             match *action {
                 Action::HoldSelection | Action::ToggleSelection => Err("选择动作由按键引擎处理".into()),
-                Action::Nothing | Action::Media { .. } => Ok((Vec::new(), None)),
+                Action::Nothing | Action::Media { .. } | Action::Scroll { .. } => Ok((Vec::new(), None)),
                 Action::Shortcut { mods, usage } => {
                     let key = key_code(usage).ok_or_else(|| format!("这台 Mac 没有这个键（0x{usage:02X}）"))?;
-                    Ok((MODIFIERS.iter().filter(|(bit, _, _)| mods & bit != 0).map(|(_, code, flag)| (*code, *flag)).collect(), Some(key)))
+                    let mut modifiers: Vec<_> = MODIFIERS.iter().filter(|(bit, _, _)| mods & bit != 0).map(|(_, code, flag)| (*code, *flag)).collect();
+                    modifiers.sort_by_key(|(_, flag)| *flag == CGEventFlags::MaskAlternate);
+                    Ok((modifiers, Some(key)))
                 }
             }
         }
@@ -660,6 +691,90 @@ mod platform {
             CGEvent::post(CGEventTapLocation::HIDEventTap, Some(&event));
         }
         Ok(())
+    }
+
+    /// Scrolls once, the way one notch of a wheel does: towards `direction`,
+    /// as far as `speed` says. At the pointer; or — for
+    /// [`ScrollTarget::Window`] — at the reading of the window in front, which
+    /// is what sits above its box to type in (`anchor.rs`), wherever the
+    /// pointer is. Nothing is clicked on the way, so the window in front keeps
+    /// whatever had the focus in it, the selection, and the text typed into it
+    /// so far.
+    ///
+    /// macOS takes a scroll event to whatever is under the point the event
+    /// names — measured here on an AppKit window and on a web view — and takes
+    /// the pointer there too, however the event is posted (`CGEventPostToPid`
+    /// does not deliver a scroll at all). So the pointer is put straight back
+    /// where the hand left it: the scroll has already gone where the event
+    /// said (it goes by the event's own point, not by where the pointer is by
+    /// the time the app gets to it), and the pointer is away for some ten
+    /// microseconds, too brief to be seen. What an app does notice, when the
+    /// pointer is in another window, is the pointer entering its window at
+    /// that point and leaving again: a hover there may blink.
+    /// Where the last scroll meant for the window went — to what window, and
+    /// to what point in it — written down when it changes (`reading_of`), to
+    /// be read afterwards when a scroll did not land where it seemed it
+    /// should.
+    static LAST_READING: Mutex<Option<(i32, CGRect, CGPoint)>> = Mutex::new(None);
+
+    fn scroll(direction: ScrollDirection, target: ScrollTarget, speed: ScrollSpeed) -> Result<(), String> {
+        // A bare event is made with where the pointer is: that is where it is to be left.
+        let home = CGEvent::new(None).map(|mouse| CGEvent::location(Some(&mouse))).unwrap_or(CGPoint::ZERO);
+        let at = match target {
+            ScrollTarget::Pointer => home,
+            // The app in front has no window on screen — it lives in the menu bar, or all is hidden: the pointer's.
+            ScrollTarget::Window => apps::front().map(|front| reading_of(&front)).unwrap_or(home),
+        };
+        post_scroll(wheel_points(direction, speed, natural_scrolling()), at)
+    }
+
+    /// Where to read in the window in front (`anchor::body_point`), and — when
+    /// it is another window than last time, or another place in it — that
+    /// written down.
+    fn reading_of(front: &apps::Front) -> CGPoint {
+        let at = anchor::body_point(front);
+        let mut last = LAST_READING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if last.is_none_or(|last| last != (front.pid, front.bounds, at)) {
+            *last = Some((front.pid, front.bounds, at));
+            log::info!(
+                "scrolling: the window in front is of process {} at ({}, {}), {} by {}, and the point is ({}, {})",
+                front.pid, front.bounds.origin.x, front.bounds.origin.y, front.bounds.size.width, front.bounds.size.height, at.x, at.y
+            );
+        }
+        at
+    }
+
+    /// Posts one turn of the wheel at `at`: `points` towards the end of the page
+    /// with a negative number ([`wheel_points`]).
+    fn post_scroll(points: i32, at: CGPoint) -> Result<(), String> {
+        let source = CGEventSource::new(CGEventSourceStateID::HIDSystemState).ok_or("无法创建滚动事件")?;
+        let event = CGEvent::new_scroll_wheel_event2(Some(&source), CGScrollEventUnit::Pixel, 1, points, 0, 0).ok_or("无法创建滚动事件")?;
+        // A bare event is made with where the pointer is: that is where it is to be left.
+        let home = CGEvent::new(None).map(|mouse| CGEvent::location(Some(&mouse))).unwrap_or(CGPoint::ZERO);
+        CGEvent::set_location(Some(&event), at);
+        CGEvent::post(CGEventTapLocation::HIDEventTap, Some(&event));
+        if at != home && CGWarpMouseCursorPosition(home) != CGError::Success {
+            log::warn!("could not put the pointer back at ({}, {})", home.x, home.y);
+        }
+        Ok(())
+    }
+
+    /// How far the wheel turns, and which way. A scroll event says "towards
+    /// the end of the page" with a negative number. A wheel of the Mac's own
+    /// is turned around by the "natural" setting before any app sees it; a
+    /// posted one is not (measured, with the setting on) — so it is done
+    /// here, and a turn to the right reads on the same on every Mac.
+    fn wheel_points(direction: ScrollDirection, speed: ScrollSpeed, natural: bool) -> i32 {
+        let sign = if (direction == ScrollDirection::Down) == natural { 1 } else { -1 };
+        sign * speed.points()
+    }
+
+    /// Whether this Mac scrolls the natural way (System Settings → Mouse or
+    /// Trackpad → Scroll direction). With nothing kept it is on, as a Mac
+    /// comes.
+    fn natural_scrolling() -> bool {
+        let value = global_setting("com.apple.swipescrolldirection");
+        value.0.is_null() || unsafe { CFBooleanGetValue(value.0) }
     }
 
     /// Long enough for the system to see the keys as separate presses.
@@ -789,6 +904,25 @@ mod platform {
         }
 
         #[test]
+        fn option_goes_down_last_and_comes_up_first() {
+            const COMMAND_OPTION_RIGHT: Action = Action::Shortcut { mods: 0x0c, usage: 0x4f };
+            let right = key_code(0x4f).unwrap();
+            let both = CGEventFlags::MaskCommand.union(CGEventFlags::MaskAlternate);
+            let mut presses = Presses::default();
+            // ⌘ is down by the time ⌥ goes down, and still down once ⌥ has come up: ⌥ is never pressed on its own, which is what WeCom takes two of to open its assistant.
+            let down = vec![sent(COMMAND, true, CGEventFlags::MaskCommand, false), sent(OPTION, true, both, false), sent(right, true, both, true)];
+            assert_eq!(presses.put_down(&COMMAND_OPTION_RIGHT, None).unwrap(), down);
+            let up = vec![sent(right, false, both, true), sent(OPTION, false, CGEventFlags::MaskCommand, false), sent(COMMAND, false, CGEventFlags::empty(), false)];
+            assert_eq!(presses.let_up(&COMMAND_OPTION_RIGHT).unwrap(), up);
+            // Two presses close together are two of ⌘ and none of ⌥ on its own.
+            assert_eq!(presses.put_down(&COMMAND_OPTION_RIGHT, None).unwrap(), down);
+            // Option with nothing else to go first is pressed on its own, as a keyboard presses it.
+            let mut alone = Presses::default();
+            let option_left = Action::Shortcut { mods: 0x04, usage: 0x50 };
+            assert_eq!(alone.put_down(&option_left, None).unwrap(), vec![sent(OPTION, true, CGEventFlags::MaskAlternate, false), sent(key_code(0x50).unwrap(), true, CGEventFlags::MaskAlternate, true)]);
+        }
+
+        #[test]
         fn a_modifier_another_press_holds_is_not_let_up() {
             let mut presses = Presses::default();
             presses.put_down(&COMMAND_A, Some(1)).unwrap();
@@ -841,6 +975,83 @@ mod platform {
             assert_eq!(repeat_from(Some(25.0), Some(300_000.0)), None);
             // What makes no sense is read as nothing kept.
             assert_eq!(repeat_from(Some(0.0), Some(-1.0)), Some(ms(375, 90)));
+        }
+
+        #[test]
+        fn a_wheel_says_down_with_a_negative_number_whatever_the_mac_s_setting() {
+            // A Mac that scrolls the other way would turn a wheel of its own around; a posted one it leaves, so it is turned here.
+            assert_eq!(wheel_points(ScrollDirection::Down, ScrollSpeed::Normal, false), -100);
+            assert_eq!(wheel_points(ScrollDirection::Up, ScrollSpeed::Normal, false), 100);
+            assert_eq!(wheel_points(ScrollDirection::Down, ScrollSpeed::Normal, true), 100);
+            assert_eq!(wheel_points(ScrollDirection::Up, ScrollSpeed::Slow, true), -40);
+            assert_eq!(wheel_points(ScrollDirection::Down, ScrollSpeed::Fast, false), -300);
+        }
+
+        #[test]
+        fn a_scroll_puts_no_key_down_and_lets_none_up() {
+            let scroll = Action::Scroll { direction: ScrollDirection::Down, target: ScrollTarget::Pointer, speed: ScrollSpeed::Normal };
+            let mut presses = Presses::default();
+            assert!(presses.put_down(&scroll, Some(1)).unwrap().is_empty());
+            assert!(presses.again(&scroll).unwrap().is_empty());
+            assert!(presses.let_up(&scroll).unwrap().is_empty());
+            assert!(presses.keys.is_empty(), "a scroll holds a key down");
+        }
+
+        /// Scrolls whatever is under the pointer on this Mac, so it needs
+        /// Accessibility trust and moves a page of the app in front. Run it by
+        /// hand: `cargo test --lib scrolls_under_the_pointer -- --ignored`.
+        #[test]
+        #[ignore]
+        fn scrolls_once_under_the_pointer_on_this_mac() {
+            assert!(trusted(), "this process is not trusted to press keys");
+            let home = CGEvent::new(None).map(|mouse| CGEvent::location(Some(&mouse))).unwrap();
+            scroll(ScrollDirection::Down, ScrollTarget::Window, ScrollSpeed::Normal).unwrap();
+            // The pointer is where it was: the scroll went to the window's body, and came back.
+            let now = CGEvent::new(None).map(|mouse| CGEvent::location(Some(&mouse))).unwrap();
+            assert_eq!(now, home, "the pointer was left somewhere else");
+            // What was sent is seen by the system a moment later — and a process that leaves at once can take its event with it.
+            sleep(Duration::from_millis(200));
+        }
+
+        /// Turns the knob by hand, the way the app does: `REAI_TURNS` scrolls
+        /// meant for the window in front, `REAI_EVERY_MS` apart (`up`, or
+        /// `down` with `REAI_DIRECTION=down`), saying each time where the
+        /// scroll goes — to see whether the point holds while the app in
+        /// front is busy scrolling. With `REAI_LOOK_AT` set to a process, it
+        /// is that app's window rather than the one in front. Takes it all
+        /// back afterwards, slowly.
+        #[test]
+        #[ignore]
+        fn a_series_of_turns_by_hand() {
+            use std::time::Instant;
+            assert!(trusted(), "this process is not trusted to press keys");
+            let number: usize = std::env::var("REAI_TURNS").ok().and_then(|value| value.parse().ok()).unwrap_or(8);
+            let every = Duration::from_millis(std::env::var("REAI_EVERY_MS").ok().and_then(|value| value.parse().ok()).unwrap_or(150));
+            let look_at = std::env::var("REAI_LOOK_AT").ok().and_then(|value| value.parse::<i32>().ok());
+            let down = std::env::var("REAI_DIRECTION").as_deref() == Ok("down");
+            let (way, back) = if down { (ScrollDirection::Down, ScrollDirection::Up) } else { (ScrollDirection::Up, ScrollDirection::Down) };
+            let points = |direction| wheel_points(direction, ScrollSpeed::Normal, natural_scrolling());
+            for turn in 0..number {
+                let started = Instant::now();
+                let front = match look_at {
+                    Some(pid) => apps::front_of(pid),
+                    None => apps::front(),
+                };
+                let at = front.as_ref().map(|front| anchor::body_point(front));
+                println!("turn {turn}: window {:?} → point {:?}, asked in {:?}", front, at, started.elapsed());
+                post_scroll(points(way), at.unwrap_or(CGPoint::new(-20000.0, -20000.0))).unwrap();
+                sleep(every);
+            }
+            println!("taking it back");
+            let at = match look_at {
+                Some(pid) => apps::front_of(pid),
+                None => apps::front(),
+            };
+            for _ in 0..number {
+                post_scroll(points(back), anchor::body_point(&at.clone().unwrap())).unwrap();
+                sleep(Duration::from_millis(250));
+            }
+            sleep(Duration::from_millis(300));
         }
 
         #[test]
